@@ -1,8 +1,23 @@
+[ENG](README.en.md) | **УКР**
+
 # ebiketerm — Двохплатна CAN-система приладки для електровелосипедів і самокатів на VESC
 
 Відкритий проєкт (**Community Edition**) модульної двохплатної приладової панелі, VCU-контролера та Android Companion-застосунку для електровелосипедів і електросамокатів із контролером **VESC** по шині **CAN 500 кбіт/с**.
 
 > 🚀 **Хочете швидко зібрати й запустити?** Почніть із покрокового **[Quick Start Guide](docs/QUICK_START.md)** — там вибір плат, прошивка, налаштування VESC, парування Android-застосунку та адаптація під велосипед або самокат.
+
+---
+
+## Інтерфейс дисплея
+
+<p align="center">
+  <img src="docs/images/ui_dashboard.png" alt="Dashboard" width="150" />
+  <img src="docs/images/ui_dashboard_full.png" alt="Dashboard (all indicators)" width="150" />
+  <img src="docs/images/ui_stats1.png" alt="STATS 1/2" width="150" />
+  <img src="docs/images/ui_stats2.png" alt="STATS 2/2" width="150" />
+  <img src="docs/images/ui_setup.png" alt="SETUP menu" width="150" />
+  <img src="docs/images/ui_calib.png" alt="Throttle/Brake calibration" width="150" />
+</p>
 
 ---
 

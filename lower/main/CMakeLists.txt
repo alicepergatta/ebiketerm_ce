@@ -19,6 +19,7 @@ idf_component_register(
         "sys_metrics.cpp"
         "cli_console.cpp"
         "ble_server.cpp"
+        "disp_snap.cpp"
     INCLUDE_DIRS "."
         REQUIRES ebiketerm_proto ebt_edition driver esp_timer nvs_flash esp_adc
              fatfs sdmmc esp_driver_sdmmc

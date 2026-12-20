@@ -149,3 +149,25 @@ typedef enum {
     EBT_EVT_BATT_LOW     = 6,
     EBT_EVT_CMD_ACK      = 7
 } ebt_lower_event_id_t;
+
+// ---- Скріншот по CAN + дистанційне керування дисплеєм (0x1E2 / 0x2E1 / 0x2E2) ----
+typedef enum {
+    EBT_SNAP_CMD_START       = 1, // arg0: flags (bit0 = wake screensaver)
+    EBT_SNAP_CMD_BLOCK_ACK   = 2, // arg16: block_idx підтверджено
+    EBT_SNAP_CMD_BLOCK_NACK  = 3, // arg16: block_idx переслати повторно
+    EBT_SNAP_CMD_ABORT       = 4, // перервати захоплення
+    EBT_SNAP_CMD_REMOTE_BTN  = 5, // віртуальна кнопка: b1=btn_id, b2=btn_event (SHORT/LONG)
+    EBT_SNAP_CMD_REMOTE_CMD  = 6  // ASCII-команда (mock/scr): b1=flags (b0=first, b1=last), b2..b7=до 6 байт тексту
+} ebt_snap_cmd_t;
+
+typedef enum {
+    EBT_SNAP_META_BEGIN        = 1, // w(u16), h(u16), fmt(u8: 1=RLE_RGB565)
+    EBT_SNAP_META_BLOCK_COMMIT = 2, // block_idx(u16), block_len(u16), crc16(u16)
+    EBT_SNAP_META_END          = 3, // total_rle_bytes(u32), total_blocks(u16)
+    EBT_SNAP_META_ERR          = 4  // err_code(u8): 1=busy, 2=no_disp, 3=aborted, 4=ota_active
+} ebt_snap_meta_t;
+
+#define EBT_SNAP_FMT_RLE_RGB565 1
+#define EBT_SNAP_FLAG_WAKE_SS   (1u << 0)
+#define EBT_SNAP_RCMD_FIRST     (1u << 0)
+#define EBT_SNAP_RCMD_LAST      (1u << 1)

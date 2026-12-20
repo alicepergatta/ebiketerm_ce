@@ -1,3 +1,5 @@
+[ENG](en/STATUS.md) | **УКР**
+
 # ebiketerm — технічний статус проєкту
 
 Двохплатна система приладової панелі та VCU для електровелосипеда на спільній шині CAN (500 кбіт/с).
@@ -79,10 +81,10 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 |---|---|---|
 | **LOWER → DISPLAY** | `0x100..0x106` | `PRIMARY`, `BATTERY`, `TEMPS`, `TRIP`, `INDIC`, `TIME` (локальний + GPS), `MOTOR` |
 | **LOWER → DISPLAY** | `0x107..0x10B` | `LOWER_VER`, `DASH_ENV` (`[D]/[L]/[M]`), `CALIB_TELE`, `PULSE_TELE`, `WIFI_IP` |
-| **LOWER → DISPLAY** | `0x10E`, `0x1E0..0x1E1` | `LOWER_HB` (heartbeat), CAN OTA команди й чанки |
+| **LOWER → DISPLAY** | `0x10E`, `0x1E0..0x1E2` | `LOWER_HB` (heartbeat), CAN OTA (`0x1E0..0x1E1`), CAN-скріншот і дистанційне керування (`0x1E2`) |
 | **DISPLAY → LOWER** | `0x201..0x203` | `USER_CMD`, `DRIVE_CMD` (500 Гц, 12-біт газ+гальмо), `SETTINGS_WR` |
 | **DISPLAY → LOWER** | `0x205..0x207` | `DISP_SENSORS` (`VEML7700` lux), `DISP_ENV` (`Display BME280`), `SCREEN_VER` |
-| **DISPLAY → LOWER** | `0x20E`, `0x2E0` | `SCREEN_HB` (32-біт `uptime_s` + `reset_reason` + `bl%`), CAN OTA ACK |
+| **DISPLAY → LOWER** | `0x20E`, `0x2E0..0x2E2` | `SCREEN_HB` (32-біт `uptime_s` + `reset_reason` + `bl%`), CAN OTA ACK (`0x2E0`), RLE-скріншот (`0x2E1..0x2E2`) |
 | **Резерв розширень** | `0x300..0x3FF` | `T-Box` (телематика, навігація, команди, політики, OTA) |
 | **Резерв розширень** | `0x400..0x4FF` | `BMS` (комірки/температури) та `AUX` (серво) |
 
@@ -124,9 +126,18 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 - **Самопідхват живлення (`IGN_LATCH`):** Lower `GPIO5` + Display `GPIO1` (оптопара). Забезпечує старт і утримання 5В шини під час прошивки/перезавантаження Lower; неблокуючий LVGL-таймер poweroff (150 мс). Захист кнопки `MODE` на старті (600 мс `armed[]` — не спрацьовує на відпускання після ввімкнення).
 
 ### Дисплей та інтерфейс (`display/`, LVGL 8.4)
-- **Пам'ять і продуктивність:** `LV_MEM_SIZE = 128 KB` (~82 КБ вільно), dirty-кешування на 30 Гц, тротлінг підекранів (4–10 Гц), 20 кГц ШІМ підсвітки з логарифмічною автояскравістю (`VEML7700`) і скрінсейвером.
-- **Екрани:** Дашборд · 2-сторінковий `STATS 1/2` (`TRIP`, `ODO`, `MAX SPD`, `RIDE TIME`, `FET/MOT`, `BATT`, `DUTY`, `STATUS`) ↔ `STATS 2/2` (`TIME`, `DATE`, `GPS`, `ENV [D]/[L]/[M]`, `BARO`, `LIGHT`, `WI-FI`, `PAS` + **`Hold [-]: RESET TRIP`** з модальним вікном `[+] ТАК / [-] НІ`) · `SETTINGS` · `Version Info` (білди, редакція `[CE]`, 32-біт `uptime`, `reset_reason`) · `Dev Menu` (8 кліків `+` на `Version Info`; `Wi-Fi STA`, `Keep STA boot`, `BT_BTN` індикатор, пункти `Cruise Ctrl` / `OTA via Wi-Fi` / `SSH Server` позначені як сірі `SOON`) · `Calib` · `PAS Calib` · `Selftest`.
+- **Пам'ять і продуктивність:** `LV_MEM_SIZE = 128 KB` (~82 КБ вільно), dirty-кешування на 30 Гц, тротлінг підекранів (4–10 Гц), 20 кГц ШІМ підсвітки з логарифмічною автояскравістю (`VEML7700`) і скрінсейвером, динамічне перенесення статус-бару на 2-й рядок при 5+ активних іконках.
+- **Екрани:** Дашборд · 2-сторінковий `STATS 1/2` (`TRIP`, `ODO`, `MAX SPD`, `RIDE TIME`, `FET/MOT`, `BATT`, `DUTY`, `STATUS`) ↔ `STATS 2/2` (`TIME`, `DATE`, `GPS`, `ENV [D]/[L]/[M]`, `BARO`, `LIGHT`, `WI-FI`, `PAS` + **`Hold [-]: RESET TRIP`** з модальним вікном `[+] ТАК / [-] НІ`) · `SETTINGS` · `Version Info` (білди, редакція `[CE]`, 32-біт `uptime`, `reset_reason`) · `Dev Menu` (8 кліків `+` на `Version Info`; `Wi-Fi STA`, `Keep STA boot`, `BT_BTN` індикатор, пункти `Cruise Ctrl` / `OTA via Wi-Fi` / `SSH Server` позначені як сірі `SOON`) · `Calib` · `PAS Calib` · `Selftest` · `BLE PIN`.
 - **OTA-анімації:** 2-рядкові центровані заголовки (`OTA UPDATING / (DISPLAY)`, `FLASH / LOWER`, `LOWER / UPDATED!`), пробудження підсвітки натисканням кнопки під час OTA, UI watchdog у `ui_tick_cb`, CLI-тест `ota_test`.
+
+<p align="center">
+  <img src="images/ui_dashboard.png" alt="Dashboard" width="135" />
+  <img src="images/ui_dashboard_full.png" alt="Dashboard (2-row status bar)" width="135" />
+  <img src="images/ui_stats1.png" alt="STATS 1/2" width="135" />
+  <img src="images/ui_stats2.png" alt="STATS 2/2" width="135" />
+  <img src="images/ui_setup.png" alt="SETUP" width="135" />
+  <img src="images/ui_bt_pin.png" alt="BLE PIN" width="135" />
+</p>
 
 ### Датчики, клімат, час, навігація та світло
 - **Dual-ENV (два BME280 + VEML7700):** на кермі (`Display`) та в боксі (`Lower`) із вибором джерела (`Auto` / `Display` / `Lower` / `Mean`), міткою `[D]/[L]/[M]` і записом обох сенсорів у SD CSV (`NA`, якщо датчик відсутній). Тихий I2C автодетект (`i2c_master_probe`) без спаму NACK.
@@ -137,8 +148,8 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 
 ### Логування, зв'язок, OTA та Android Companion
 - **SD-логування (`sd_storage.cpp`):** 1 Гц CSV із ротацією, обидва BME280, `lux` і 4 діагностичними колонками (`uptime_lwr_s,uptime_disp_s,rst_lwr,rst_disp`). Єдиний хронологічний компаратор `sd_log_name_cmp()` (датовані файли зверху, старі бездатні `log_*.csv` внизу й видаляються першими при авто-prune `< 16 МБ`). Автопауза логу при активному AP Portal.
-- **Wi-Fi AP Captive Portal & Wi-Fi STA:** повна веб-форма налаштувань (колесо, полюси, батарея, спідометр, ENV, TZ/DST, режими 6×4, тюнінг, WS2812 RGB, OTA), `/logs`, `/dl`, `/pas`, `/api/live`, `/api/gps`, `/ota` (Lower + Display по CAN із 5-сек rollback-захистом ESP-IDF).
-- **TCP Debug Telnet `:23` (у STA):** `status`, `rtc [get|set|sync]`, `gps`, `env`, `pas [scope|stop|clear|dump]`, `log on|off`, `reboot` + миттєва зупинка потоків по **`Ctrl+C`** (`0x03` / `IAC IP`) та Backspace.
+- **Wi-Fi AP Captive Portal & Wi-Fi STA:** повна веб-форма налаштувань (колесо, полюси, батарея, спідометр, ENV, TZ/DST, режими 6×4, тюнінг, WS2812 RGB, OTA), `/logs`, `/dl` (`.csv` та `.png`), `/pas`, `/screen` (живий CAN-скріншот `RLE RGB565 → PSRAM → PNG` + віртуальні кнопки та `mock` по CAN на стоянці), `/api/snap.png`, `/api/snap/sd`, `/api/sys` (CPU по ядрах C0/C1, Internal RAM, PSRAM, таблиця задач FreeRTOS), `/api/live`, `/api/gps`, `/ota` (Lower + Display по CAN із 5-сек rollback-захистом ESP-IDF).
+- **TCP Debug Telnet `:23` (у STA) та USB CLI:** `status` (з CPU Total/C0/C1, Int RAM, PSRAM), `top` (повний звіт ресурсів і задач FreeRTOS), `snap [sd]`, `disp <cmd|btn +|-|m|lm>`, `rtc [get|set|sync]`, `gps`, `env`, `pas [scope|stop|clear|dump]`, `log on|off`, `reboot` + миттєва зупинка потоків по **`Ctrl+C`** (`0x03` / `IAC IP`) та Backspace.
 - **BLE GATT v4 + Android Companion App (`android/`):** телеметрія, налаштування (у т.ч. `MODE R`, `Keep STA boot`, `ENV`), 1-tap `RTC sync`, PIN-парування (або підтвердження прихованим Холлом **TI DRV5033** на `GPIO2`: `0.5 с` — підтвердити пару, `3.0 с` — перемкнути BLE), Wi-Fi синхронізація SD-логів.
 
 ---

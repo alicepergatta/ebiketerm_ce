@@ -1,5 +1,6 @@
 #include "can_link.h"
 #include "can_ota.h"
+#include "screenshot.h"
 #include "config.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -65,6 +66,11 @@ static void process_frame(const twai_message_t &msg)
 
     if (msg.identifier == EBT_ID_OTA_CMD || msg.identifier == EBT_ID_OTA_DATA) {
         can_ota_rx_frame(msg);
+        return;
+    }
+
+    if (msg.identifier == EBT_ID_SNAP_CMD) {
+        screenshot_can_rx_frame(msg.data);
         return;
     }
 

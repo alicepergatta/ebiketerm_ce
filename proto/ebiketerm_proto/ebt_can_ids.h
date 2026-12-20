@@ -42,6 +42,7 @@
 #define EBT_ID_BT_STATUS     0x122   // LOWER -> DISPLAY  статус BT (0=idle, 1=pairing, 2=ok, 3=fail, 4=off)
 #define EBT_ID_OTA_CMD       0x1E0   // LOWER -> DISPLAY  OTA керування (start, commit, end, abort)
 #define EBT_ID_OTA_DATA      0x1E1   // LOWER -> DISPLAY  OTA чанки даних у блоці
+#define EBT_ID_SNAP_CMD      0x1E2   // LOWER -> DISPLAY  скріншот (START/ACK/NACK/ABORT) + дистанційні кнопки/mock
 
 #define EBT_ID_BTN_EVENT     0x200   // DISPLAY -> LOWER  (on-event)
 #define EBT_ID_USER_CMD      0x201   // DISPLAY -> LOWER  (on-event)
@@ -55,6 +56,8 @@
 #define EBT_ID_SCREEN_HB     0x20E   // DISPLAY -> LOWER  heartbeat (5 Гц)
 #define EBT_ID_BT_PAIR_RESP  0x220   // DISPLAY -> LOWER  відповідь на запит сполучення (ignore/disable)
 #define EBT_ID_OTA_ACK       0x2E0   // DISPLAY -> LOWER  OTA підтвердження (ready, ack, nack, done)
+#define EBT_ID_SNAP_META     0x2E1   // DISPLAY -> LOWER  метадані скріншота (BEGIN/COMMIT/END/ERR)
+#define EBT_ID_SNAP_DATA     0x2E2   // DISPLAY -> LOWER  RLE-потік скріншота (seq + 7 Б)
 
 // ---- T-Box (3-й CAN-вузол телематики, навігації й охорони; опціональний) ----
 #define EBT_ID_TBOX_NAV_POS  0x300   // T-BOX -> BUS      валідовані координати (lat_e7, lon_e7), 1-2 Гц

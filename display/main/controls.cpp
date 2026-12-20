@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "ebt_enums.h"
 #include "ui.h"
+#include "screenshot.h"
 static adc_oneshot_unit_handle_t s_adc;
 static volatile uint16_t s_thr_pm = 0;   // кеш газу (оновлює controls_tx_task)
 static volatile bool s_can_quiet = false;   // на poweroff / OTA: перестати слати CAN
@@ -170,6 +171,7 @@ static void buttons_task(void *arg) {
                 }
             }
         }
+        screenshot_remote_poll();
         vTaskDelay(pdMS_TO_TICKS(BTN_POLL_MS));
     }
 }

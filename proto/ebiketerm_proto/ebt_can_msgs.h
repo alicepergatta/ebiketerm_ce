@@ -789,5 +789,104 @@ static inline void ebt_aux_servo_cmd_unpack(const uint8_t b[8], ebt_aux_servo_cm
     m->counter  = b[i++];
 }
 
+// ============================================================================
+//  Скріншот дисплея по CAN (RLE RGB565) + дистанційні кнопки/mock (0x1E2/0x2E1/0x2E2)
+// ============================================================================
+#define EBT_SNAP_CHUNK_DATA_SIZE   7
+#define EBT_SNAP_CHUNKS_PER_BLOCK  32
+#define EBT_SNAP_BLOCK_SIZE        (EBT_SNAP_CHUNK_DATA_SIZE * EBT_SNAP_CHUNKS_PER_BLOCK) // 224 байти
+
+// ---- 0x1E2 SNAP_CMD (LOWER -> DISPLAY) ----
+typedef struct {
+    uint8_t  cmd;       // ebt_snap_cmd_t
+    uint8_t  a;         // flags / btn_id / rcmd_flags
+    uint8_t  b;         // btn_event
+    uint16_t block_idx; // для BLOCK_ACK / BLOCK_NACK
+    uint8_t  text[6];   // для REMOTE_CMD (до 6 байт ASCII, не обов'язково NUL-terminated)
+} ebt_snap_cmd_msg_t;
+
+static inline void ebt_snap_cmd_pack(uint8_t out[8], const ebt_snap_cmd_msg_t *m) {
+    memset(out, 0, 8);
+    out[0] = m->cmd;
+    if (m->cmd == EBT_SNAP_CMD_BLOCK_ACK || m->cmd == EBT_SNAP_CMD_BLOCK_NACK) {
+        int i = 1;
+        ebt_put_u16(out, &i, m->block_idx);
+    } else if (m->cmd == EBT_SNAP_CMD_REMOTE_BTN) {
+        out[1] = m->a;
+        out[2] = m->b;
+    } else if (m->cmd == EBT_SNAP_CMD_REMOTE_CMD) {
+        out[1] = m->a;
+        memcpy(&out[2], m->text, 6);
+    } else {
+        out[1] = m->a;
+    }
+}
+
+static inline void ebt_snap_cmd_unpack(const uint8_t in[8], ebt_snap_cmd_msg_t *m) {
+    memset(m, 0, sizeof(*m));
+    m->cmd = in[0];
+    if (m->cmd == EBT_SNAP_CMD_BLOCK_ACK || m->cmd == EBT_SNAP_CMD_BLOCK_NACK) {
+        int i = 1;
+        m->block_idx = ebt_get_u16(in, &i);
+    } else if (m->cmd == EBT_SNAP_CMD_REMOTE_BTN) {
+        m->a = in[1];
+        m->b = in[2];
+    } else if (m->cmd == EBT_SNAP_CMD_REMOTE_CMD) {
+        m->a = in[1];
+        memcpy(m->text, &in[2], 6);
+    } else {
+        m->a = in[1];
+    }
+}
+
+// ---- 0x2E1 SNAP_META (DISPLAY -> LOWER) ----
+typedef struct {
+    uint8_t  type;      // ebt_snap_meta_t
+    uint16_t u16_a;     // BEGIN: width  | COMMIT: block_idx | END: total_blocks | ERR: err_code
+    uint16_t u16_b;     // BEGIN: height | COMMIT: block_len
+    uint16_t u16_c;     // BEGIN: fmt    | COMMIT: crc16
+    uint32_t u32_a;     // END: total_rle_bytes
+} ebt_snap_meta_msg_t;
+
+static inline void ebt_snap_meta_pack(uint8_t out[8], const ebt_snap_meta_msg_t *m) {
+    memset(out, 0, 8);
+    int i = 0;
+    out[i++] = m->type;
+    if (m->type == EBT_SNAP_META_BEGIN) {
+        ebt_put_u16(out, &i, m->u16_a); // width
+        ebt_put_u16(out, &i, m->u16_b); // height
+        out[i++] = (uint8_t)m->u16_c;   // fmt
+    } else if (m->type == EBT_SNAP_META_BLOCK_COMMIT) {
+        ebt_put_u16(out, &i, m->u16_a); // block_idx
+        ebt_put_u16(out, &i, m->u16_b); // block_len
+        ebt_put_u16(out, &i, m->u16_c); // crc16
+    } else if (m->type == EBT_SNAP_META_END) {
+        ebt_put_u32(out, &i, m->u32_a); // total_rle_bytes
+        ebt_put_u16(out, &i, m->u16_a); // total_blocks
+    } else {
+        out[i++] = (uint8_t)m->u16_a;   // err_code
+    }
+}
+
+static inline void ebt_snap_meta_unpack(const uint8_t in[8], ebt_snap_meta_msg_t *m) {
+    memset(m, 0, sizeof(*m));
+    int i = 0;
+    m->type = in[i++];
+    if (m->type == EBT_SNAP_META_BEGIN) {
+        m->u16_a = ebt_get_u16(in, &i);
+        m->u16_b = ebt_get_u16(in, &i);
+        m->u16_c = in[i++];
+    } else if (m->type == EBT_SNAP_META_BLOCK_COMMIT) {
+        m->u16_a = ebt_get_u16(in, &i);
+        m->u16_b = ebt_get_u16(in, &i);
+        m->u16_c = ebt_get_u16(in, &i);
+    } else if (m->type == EBT_SNAP_META_END) {
+        m->u32_a = ebt_get_u32(in, &i);
+        m->u16_a = ebt_get_u16(in, &i);
+    } else {
+        m->u16_a = in[i++];
+    }
+}
+
 
 

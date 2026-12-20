@@ -1,3 +1,5 @@
+[ENG](en/can_message_catalog.md) | **УКР**
+
 # CAN-каталог — електровелосипед (двохплатна архітектура)
 
 **Версія:** 1.0 · **Цільова прошивка VESC:** 6.02 · **Оновлено:** 2026-12
@@ -85,6 +87,8 @@ LispBM ловить ці кадри через `event-can-sid`, відповід
 | **0x10A** PULSE_TELE | 10 Гц | B0-1 `wheel_pulses`, B2-3 `pas_pulses`, B4-5 `pas_cadence_x10`, B6 `pas_active`, B7 `pas_magnets` |
 | **0x10B** WIFI_IP | 1 Гц (коли STA увімкн.) | B0..3 `ip[0..3]` (IPv4 у домашній Wi-Fi мережі), B4 `flags` (b0=`STA_ON`, b1=`IP_VALID`), B5 `rssi_abs` `u8`, B6..7 reserved |
 | **0x10E** LOWER_HB | 5–10 Гц | B0 counter `u8`, B1-2 uptime `u16` с, B3 state `u8`, B4 flags (b0 vesc_ok), B5 fw_ver `u8`, B6 proto_ver `u8` |
+| **0x1E0..0x1E1** OTA_CMD / DATA | on-demand | CAN OTA дисплея (команди `start/commit/end/abort` + чанки по 7 Б, блоки 224 Б з CRC16) |
+| **0x1E2** SNAP_CMD | on-demand (на стоянці) | Скріншот по CAN (`1=START`, `2=ACK`, `3=NACK`, `4=ABORT`) та дистанційне керування дисплеєм (`5=REMOTE_BTN`, `6=REMOTE_CMD` ASCII-чанки по 6 Б) |
 
 ### 3b. SCREEN → LOWER (ввід/команди/сенсори керма)
 
@@ -98,6 +102,9 @@ LispBM ловить ці кадри через `event-can-sid`, відповід
 | **0x206** DISP_ENV | 1 Гц | Формат `ebt_dash_env_t` (як `0x108`): локальний BME280/BMP280 дисплея → LOWER (`flags` b0=`VALID`; 0 → `NA`) |
 | **0x207** SCREEN_VER | on-connect | B0-1 build_num `u16`, B2-3 year `u16`, B4-7 month/day/hour/min |
 | **0x20E** SCREEN_HB | 5 Гц | B0 counter `u8`, B1-2 uptime_lo `u16` с, B3 state `u8`, B4 brightness `u8` (%), B5 reset_reason `u8` (`esp_reset_reason_t`), B6-7 uptime_hi `u16` (разом 32-біт uptime с) |
+| **0x2E0** OTA_ACK | on-demand | Підтвердження CAN OTA дисплея (`ready/block_ok/block_nack/complete/error`) |
+| **0x2E1** SNAP_META | on-demand | Метадані CAN-скріншота: `1=BEGIN` (`w`, `h`, `fmt=1 RLE_RGB565`), `2=BLOCK_COMMIT` (`block_idx`, `block_len`, `crc16`), `3=END` (`total_rle_bytes`, `total_blocks`), `4=ERR` |
+| **0x2E2** SNAP_DATA | on-demand | Потік RLE-даних скріншота: B0 `seq` (`0..31`), B1-7 `7 Б` payload (блоки по 224 Б) |
 
 ---
 

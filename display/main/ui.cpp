@@ -63,6 +63,7 @@ static lv_obj_t *lbl_mode;
 static lv_obj_t *lbl_power;
 static lv_obj_t *lbl_trip, *lbl_volt;
 static lv_obj_t *lbl_odo,  *lbl_erpm;
+static lv_obj_t *s_statbar = NULL;
 static lv_obj_t *ic_link, *ic_vesc, *ic_portal, *ic_vesc_bt, *ic_fault;
 static lv_obj_t *box_bt = NULL, *ic_bt = NULL, *ic_bt_arrows = NULL;
 static lv_obj_t *badge_light, *lbl_light_icon;
@@ -857,7 +858,7 @@ static void ui_tick_cb(lv_timer_t *t)
             }
         }
     }
-    show(ic_vesc_bt, online && g_set.vesc_bt);    // VESC BT увімкнено (літера V)
+    show(ic_vesc_bt, online && (g_set.vesc_bt || dev_mock_statbar_all()));    // VESC BT увімкнено (літера V)
     show(ic_fault,  online && (rx.fault_code != 0));
 
     // ── Bluetooth іконка у статус-рядку ──
@@ -928,6 +929,62 @@ static void ui_tick_cb(lv_timer_t *t)
         if (s_bt_last_arrow_phase != -1) {
             s_bt_last_arrow_phase = -1;
             show(ic_bt_arrows, false);
+        }
+    }
+
+    // ── Динамічне перенесення статус-бару на 2-й рядок при переповненні іконками ──
+    // У нормі (1..4 іконки, <=110 px) все на класичних координатах.
+    // При 5+ іконках (>110 px) flex переносить зайві на 2-й рядок (y=26..47),
+    // а батарея (+8 px -> y=56), поворотники/круїз (y=73), фари/гальмо (+5 px -> y=97)
+    // та блок швидкості/режиму плавно зсуваються вниз із чистими зазорами.
+    if (s_statbar && bar_bat && bat_nub && lbl_bat_pct) {
+        int sb_w = 20; // ic_link (завжди видно)
+        if (online && !rx.vesc_online)                           sb_w += 5 + 16; // ic_vesc
+        if (online && (rx.portal_on || rx.wifi_sta_on))          sb_w += 5 + 22; // ic_portal
+        if (online && (g_set.vesc_bt || dev_mock_statbar_all())) sb_w += 5 + 12; // ic_vesc_bt
+        if (online && (rx.fault_code != 0))                      sb_w += 5 + 20; // ic_fault
+        if (bt_state != 0)                                       sb_w += 5 + 22; // box_bt
+        bool sb_wrap = (sb_w > 110);
+        static int s_prev_sb_wrap = -1;
+        if ((int)sb_wrap != s_prev_sb_wrap) {
+            s_prev_sb_wrap = (int)sb_wrap;
+            if (sb_wrap) {
+                lv_obj_align(s_statbar, LV_ALIGN_TOP_LEFT, 4, 3);
+                lv_obj_set_size(bar_bat, 92, 12);
+                lv_obj_align(bar_bat, LV_ALIGN_TOP_MID, -16, 56);
+                lv_obj_align_to(bat_nub, bar_bat, LV_ALIGN_OUT_RIGHT_MID, 1, 0);
+                lv_obj_align(lbl_bat_pct, LV_ALIGN_TOP_MID, 56, 54);
+                lv_obj_align(badge_turn_l, LV_ALIGN_TOP_LEFT, 4, 73);
+                lv_obj_align(badge_turn_r, LV_ALIGN_TOP_RIGHT, -4, 73);
+                lv_obj_align(lbl_cruise, LV_ALIGN_TOP_MID, 0, 73);
+                lv_obj_align(badge_light, LV_ALIGN_TOP_LEFT, 4, 97);
+                lv_obj_align(badge_brake, LV_ALIGN_TOP_RIGHT, -4, 97);
+                lv_obj_align(lbl_speed, LV_ALIGN_TOP_MID, 0, 88);
+                lv_obj_align(lbl_cruise_target, LV_ALIGN_TOP_MID, 62, 110);
+                lv_obj_align(badge_pas, LV_ALIGN_TOP_LEFT, 4, 150);
+                lv_obj_align(badge_fweak, LV_ALIGN_TOP_RIGHT, -4, 150);
+                lv_obj_align(lbl_speed_unit, LV_ALIGN_TOP_MID, 0, 153);
+                lv_obj_align(lbl_mode, LV_ALIGN_TOP_MID, 0, 180);
+                lv_obj_align(lbl_power, LV_ALIGN_TOP_MID, 0, 218);
+            } else {
+                lv_obj_align(s_statbar, LV_ALIGN_TOP_LEFT, 4, 6);
+                lv_obj_set_size(bar_bat, 92, 14);
+                lv_obj_align(bar_bat, LV_ALIGN_TOP_MID, -16, 36);
+                lv_obj_align_to(bat_nub, bar_bat, LV_ALIGN_OUT_RIGHT_MID, 1, 0);
+                lv_obj_align(lbl_bat_pct, LV_ALIGN_TOP_MID, 56, 35);
+                lv_obj_align(badge_turn_l, LV_ALIGN_TOP_LEFT, 4, 64);
+                lv_obj_align(badge_turn_r, LV_ALIGN_TOP_RIGHT, -4, 64);
+                lv_obj_align(lbl_cruise, LV_ALIGN_TOP_MID, 0, 64);
+                lv_obj_align(badge_light, LV_ALIGN_TOP_LEFT, 4, 92);
+                lv_obj_align(badge_brake, LV_ALIGN_TOP_RIGHT, -4, 92);
+                lv_obj_align(lbl_speed, LV_ALIGN_TOP_MID, 0, 80);
+                lv_obj_align(lbl_cruise_target, LV_ALIGN_TOP_MID, 62, 102);
+                lv_obj_align(badge_pas, LV_ALIGN_TOP_LEFT, 4, 142);
+                lv_obj_align(badge_fweak, LV_ALIGN_TOP_RIGHT, -4, 142);
+                lv_obj_align(lbl_speed_unit, LV_ALIGN_TOP_MID, 0, 145);
+                lv_obj_align(lbl_mode, LV_ALIGN_TOP_MID, 0, 174);
+                lv_obj_align(lbl_power, LV_ALIGN_TOP_MID, 0, 212);
+            }
         }
     }
 
@@ -1072,14 +1129,16 @@ static void build_dashboard(lv_obj_t *scr)
     lv_obj_set_style_bg_color(scr, COL_BG, 0);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    // === статус-рядок (зліва) ===
+    // === статус-рядок (зліва; при >4 іконках переносить зайві на 2-й рядок і зсуває батарею) ===
     lv_obj_t *statbar = lv_obj_create(scr);
+    s_statbar = statbar;
     lv_obj_remove_style_all(statbar);
-    lv_obj_set_size(statbar, 118, 22);
+    lv_obj_set_size(statbar, 110, LV_SIZE_CONTENT);
     lv_obj_align(statbar, LV_ALIGN_TOP_LEFT, 4, 6);
-    lv_obj_set_flex_flow(statbar, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(statbar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(statbar, 7, 0);
+    lv_obj_set_flex_flow(statbar, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(statbar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_column(statbar, 5, 0);
+    lv_obj_set_style_pad_row(statbar, 2, 0);
     lv_obj_clear_flag(statbar, LV_OBJ_FLAG_SCROLLABLE);
 
     ic_link = lv_label_create(statbar);
