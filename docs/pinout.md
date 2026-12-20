@@ -1,24 +1,24 @@
 # ebiketerm — розпіновка (pinout)
 
 Джерело: принципові схеми та конфігурація прошивки:
-- `Lower: ESP32-S3-N16R8, sensors REV: 1.4` (VCU, 16 МБ Flash / 8 МБ PSRAM)
-- `Lower: Commutation, coupling, power distribution REV: 1.1` (крос-плата та комутація)
-- `Display: ESP32-C6 REV: 1.5` ([Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm), чистий I2C + `IGN_LATCH` на GPIO1)
+- **Lower (VCU / датчики):** згідно з версією [схеми](schematic/Main%20PCB%28new%2C%20lower%29.png) **1.9** (`Lower:ESP32, sensors`, `ESP32-S3-N16R8`)
+- **Lower (крос-плата / комутація / живлення):** згідно з версією [схеми](schematic/Commutation%20PCB%2BLight%20SW.png) **1.9** (`Lower:Commutation, coupling, power distribution`)
+- **Display (HMI на кермі):** згідно з версією [схеми](schematic/C6-LCD-147%20miniterm.png) **1.9** (`Display:PCB+Waveshare C6LCD147`, [Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm))
 
 Дві плати на **спільній CAN-шині** (кожна через свій SN65HVD230), 500 кбіт/с.
 VESC на тій самій шині говорить 29-bit extended ID; наші кадри — 11-bit standard.
 
 ---
 
-## 1. LOWER — `ESP32-S3-N16R8` (VCU біля VESC, Rev 1.4)
+## 1. LOWER — `ESP32-S3-N16R8` (згідно з версією [схеми](schematic/Main%20PCB%28new%2C%20lower%29.png) 1.9)
 
-Уніфіковані назви сигналів узгоджено зі схемою Rev 1.4:
+Уніфіковані назви сигналів узгоджено зі [схемою](schematic/Main%20PCB%28new%2C%20lower%29.png) 1.9:
 
 | Підсистема | Сигнал на схемі | Назва в коді (нова) | Стара назва | GPIO | Примітка / Функція |
 |---|---|---|---|---|---|
-| Живлення | `IGN_EN_LWR` | `IGN_EN_LWR` | `PIN_IGNITION` | **5** | Самопідхват живлення: вмикає оптопару U14 → P-MOSFET Q2 (`DC5V_EN` + `VESC_IGN`) |
-| Вхід швидкості | `SSENS_IO14` | `PIN_SPD_SENS` | `PIN_SPEED_SENSOR` | **14** | Датчик швидкості (Wheel Hall), опторозв'язаний через U2 (вхід `SPD_SENS`) |
-| Вхід PAS | `PAS_IO13` | `PIN_PAS_SENS` | `PIN_PAS` | **13** | Датчик асистування педалей (PAS), опторозв'язаний через U3 (вхід `PAS_SENS`) |
+| Живлення | `IGN_EN_LWR` | `IGN_EN_LWR` | `PIN_IGNITION` | **5** | Самопідхват живлення: вмикає оптопару U3 (EL357B) → P-MOSFET Q2 (`DC5V_EN` + `VESC_IGN`) |
+| Вхід швидкості | `SSENS_IO14` | `PIN_SPD_SENS` | `PIN_SPEED_SENSOR` | **14** | Датчик швидкості (Wheel Hall), опторозв'язаний через U8 (EL357B, вхід `SPD_SENS`) |
+| Вхід PAS | `PAS_IO13` | `PIN_PAS_SENS` | `PIN_PAS` | **13** | Датчик асистування педалей (PAS), опторозв'язаний через U2 (EL357B, вхід `PAS_SENS`) |
 | Світло | `PIN_HEADLOW` | `PIN_HEADLOW` | `PIN_HEAD_LOW` / `PIN_HEADLIGHT` | **7** | Ближнє світло фари (оптопара U1 → P-MOSFET Q1) |
 | Світло | `PIN_HEADHIGH` | `PIN_HEADHIGH` | `PIN_HEAD_HIGH` | **6** | Дальнє світло фари |
 | Світло | `PIN_TURN_L` | `PIN_TURN_L` | `PIN_TURN_L` | **41** | Покажчик повороту лівий |
@@ -47,7 +47,7 @@ VESC на тій самій шині говорить 29-bit extended ID; наш
 
 ---
 
-## 2. DISPLAY — ESP32-C6 (Rev 1.5 / [Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm))
+## 2. DISPLAY — ESP32-C6 (згідно з версією [схеми](schematic/C6-LCD-147%20miniterm.png) 1.9 / [Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm))
 *(Референсна реалізація HMI: чистий I2C без конфліктів, живлення від шини + самопідхват `IGN_LATCH`. Завдяки відкритому CAN-протоколу можна підключити будь-який власний дисплей — VFD, 1602, OLED тощо.)*
 
 | Підсистема | Сигнал | GPIO | Примітка |
@@ -72,31 +72,31 @@ VESC на тій самій шині говорить 29-bit extended ID; наш
 
 ---
 
-## 3. КРОС-ПЛАТА (Cross-board, Rev 1.1)
+## 3. КРОС-ПЛАТА (згідно з версією [схеми](schematic/Commutation%20PCB%2BLight%20SW.png) 1.9)
 
 Крос-плата об'єднує проводку дисплея, датчиків та периферії через роз'єми JST XH (2.54 мм) з різною кількістю пінів.
 
-### CN6 — Шинний кабель (Bus cable, JST XH 7-pin)
+### CN6 (крос-плата) / CN3 (дисплей) — Шинний кабель (Bus cable, JST XH 7-pin)
 З'єднує кермо/дисплей з крос-платою:
 - **1:** `+5V` — живлення дисплея
-- **2:** `IGN_EN_DISP` — лінія кнопки запуску DCDC та оптопари самопідхвату (IGN_LATCH з GPIO1 дисплея)
+- **2:** `IGN_EN_DISP` — лінія кнопки запуску DCDC та оптопари самопідхвату (`IGN_LATCH` з GPIO1 дисплея)
 - **3:** `GND` — земля
 - **4:** `CAN_H` — CAN High
-- **5:** `GND` — проміжне екранування витої пари CAN
-- **6:** `CAN_L` — CAN Low
+- **5:** `CAN_L` — CAN Low
+- **6:** *(NC / резерв)*
 - **7:** `GND` — земля
 
 ### CN5 — Основний інтерфейс Lower (JST XH 10-pin)
-- **1:** `GND`
-- **2:** `+5V`
-- **3:** `IGN_EN_LWR` (лінія утримання живлення)
-- **4:** `CAN_H`
-- **5:** `CAN_L`
-- **6:** `GND`
-- **7:** `PIN_HEADLOW`
-- **8:** `SPD_SENS` (вхід оптопари датчика швидкості)
-- **9:** `HALL_5V` (+5В на живлення датчиків Холла)
-- **10:** `PAS_SENS` (вхід оптопари датчика PAS)
+- **1:** `+5V`
+- **2:** `IGN_EN_LWR` (лінія утримання живлення)
+- **3:** `CAN_H`
+- **4:** `CAN_L`
+- **5:** `GND`
+- **6:** `PIN_HEADLOW`
+- **7:** `SPD_SENS` (вхід оптопари датчика швидкості U8)
+- **8:** `HALL_5V` (+5В на живлення датчиків Холла)
+- **9:** `PAS_SENS` (вхід оптопари датчика PAS U2)
+- **10:** `GND`
 
 ### CN1 — Додатковий інтерфейс Lower AUX (JST XH 9-pin, S9B-XH)
 - **1:** `PIN_BT_EN` (керування живленням BT VESC)

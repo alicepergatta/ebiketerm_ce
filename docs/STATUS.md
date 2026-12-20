@@ -42,7 +42,7 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 
 ## 3. Розпіновка (коротко; повна — [docs/pinout.md](pinout.md))
 
-### LOWER (`ESP32-S3-N16R8`, Rev 1.4)
+### LOWER (`ESP32-S3-N16R8`, згідно з версією [схеми](schematic/Main%20PCB%28new%2C%20lower%29.png) 1.9 / [крос-плати](schematic/Commutation%20PCB%2BLight%20SW.png) 1.9)
 
 | Підсистема | Сигнал(и) | GPIO | Примітка |
 |---|---|---|---|
@@ -58,7 +58,7 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 | SDMMC (1-bit) | `CLK` / `CMD` / `D0` | `39` / `38` / `40` | Бортовий слот MicroSD |
 | Резерв ADC (`main`) | `SPARE1` (газ) / `SPARE2` (гальмо) | `1` / `4` | ADC1_CH0 / ADC1_CH3 (CN4) |
 
-### DISPLAY ([Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm), Rev 1.5)
+### DISPLAY ([Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm), згідно з версією [схеми](schematic/C6-LCD-147%20miniterm.png) 1.9)
 
 | Підсистема | Сигнал(и) | GPIO | Примітка |
 |---|---|---|---|

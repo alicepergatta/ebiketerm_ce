@@ -29,7 +29,7 @@
 ## Документація
 
 - [docs/STATUS.md](docs/STATUS.md) — актуальний технічний опис архітектури, реалізованих функцій, налаштувань і дорожньої карти
-- [docs/pinout.md](docs/pinout.md) — повна розпіновка Lower (Rev 1.4), Display (Rev 1.5), крос-плати та кабелів Julet
+- [docs/pinout.md](docs/pinout.md) — повна розпіновка згідно з версіями схем **1.9** ([Lower](docs/schematic/Main%20PCB%28new%2C%20lower%29.png), [крос-плата](docs/schematic/Commutation%20PCB%2BLight%20SW.png), [Display](docs/schematic/C6-LCD-147%20miniterm.png)) та кабелів Julet
 - [docs/can_message_catalog.md](docs/can_message_catalog.md) — каталог CAN-повідомлень (`VESC`, `Lower ↔ Display`, резерви `T-Box` і `BMS`)
 - [docs/CALIBRATION.md](docs/CALIBRATION.md) — покрокове калібрування ручок газу та електрогальма
 - [docs/FLASHER_TUI_GUIDE.md](docs/FLASHER_TUI_GUIDE.md) — довідник TUI-флешера `tools/flash_bike.py`
