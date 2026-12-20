@@ -404,10 +404,9 @@ int sd_list_logs(char names[][24], uint32_t sizes[], int max_files) {
                 }
             }
             if (slot >= 0) {
-                strncpy(names[slot], e->d_name, 23);
-                names[slot][23] = '\0';
+                strlcpy(names[slot], e->d_name, 24);
                 char path[64];
-                snprintf(path, sizeof(path), "%s/%s", SD_MOUNT, e->d_name);
+                snprintf(path, sizeof(path), "%s/%s", SD_MOUNT, names[slot]);
                 struct stat st;
                 sizes[slot] = (stat(path, &st) == 0) ? (uint32_t)st.st_size : 0;
             }
@@ -440,11 +439,10 @@ bool sd_get_log_summary(const char *filename, BleRideLogSummary *out_summary) {
         return false;
     }
     memset(out_summary, 0, sizeof(BleRideLogSummary));
-    strncpy(out_summary->filename, filename, sizeof(out_summary->filename) - 1);
-    out_summary->filename[sizeof(out_summary->filename) - 1] = '\0';
+    strlcpy(out_summary->filename, filename, sizeof(out_summary->filename));
 
     char path[64];
-    snprintf(path, sizeof(path), "%s/%s", SD_MOUNT, filename);
+    snprintf(path, sizeof(path), "%s/%s", SD_MOUNT, out_summary->filename);
 
     if (sd_lock(500)) {
         if (s_file) fflush(s_file);

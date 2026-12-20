@@ -2713,14 +2713,12 @@ static bool ui_bt_modal_tick(const DisplayRxData &rx)
             s_bt_pair_start_us = now_us;
             s_bt_btn_selected = 0;
             if (rx.bt_dev_name[0]) {
-                strncpy(s_bt_dev_name, rx.bt_dev_name, sizeof(s_bt_dev_name) - 1);
-                s_bt_dev_name[sizeof(s_bt_dev_name) - 1] = '\0';
+                strlcpy(s_bt_dev_name, rx.bt_dev_name, sizeof(s_bt_dev_name));
             }
             s_bt_modal_state = BT_MODAL_ACTIVE;
             ui_bt_modal_show();
         } else if (s_bt_modal_state == BT_MODAL_ACTIVE && rx.bt_dev_name[0] && strcmp(s_bt_dev_name, rx.bt_dev_name) != 0) {
-            strncpy(s_bt_dev_name, rx.bt_dev_name, sizeof(s_bt_dev_name) - 1);
-            s_bt_dev_name[sizeof(s_bt_dev_name) - 1] = '\0';
+            strlcpy(s_bt_dev_name, rx.bt_dev_name, sizeof(s_bt_dev_name));
             if (s_bt_lbl_device) lv_label_set_text(s_bt_lbl_device, s_bt_dev_name);
         }
     }

@@ -427,8 +427,7 @@ esp_err_t ota_mgr_display_start_from_file(const char *path) {
     if (s_sender_task != NULL || s_disp_state == OTA_DISP_CONNECTING || s_disp_state == OTA_DISP_SENDING || s_disp_state == OTA_DISP_VERIFYING) {
         return ESP_ERR_INVALID_STATE;
     }
-    strncpy(s_file_path, path, sizeof(s_file_path) - 1);
-    s_file_path[sizeof(s_file_path) - 1] = '\0';
+    strlcpy(s_file_path, path, sizeof(s_file_path));
     s_use_file = true;
     s_expected_size = 0;
     s_stream_ended = false;

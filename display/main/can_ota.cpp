@@ -37,8 +37,7 @@ static size_t               s_block_len             = 0;
 static void ota_post_progress(int pct, const char *msg) {
     s_ota_ui_pct = pct;
     if (msg) {
-        strncpy(s_ota_ui_msg, msg, sizeof(s_ota_ui_msg) - 1);
-        s_ota_ui_msg[sizeof(s_ota_ui_msg) - 1] = '\0';
+        strlcpy(s_ota_ui_msg, msg, sizeof(s_ota_ui_msg));
     }
     s_ota_ui_dirty = true;
 }
