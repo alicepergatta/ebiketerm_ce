@@ -85,6 +85,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Bump Android Build Version
+        run: python3 scripts/version_bump.py android
+
       - name: Build Debug APK
         run: gradle -p android assembleDebug --no-daemon
 
@@ -92,12 +95,13 @@ jobs:
         run: |
           mkdir -p apk_out
           cp android/app/build/outputs/apk/debug/app-debug.apk apk_out/ebiketerm_companion.apk
+          tr -d '\r\n' < android/version.txt > apk_out/android_version.txt
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: apk_out/ebiketerm_companion.apk
+          path: apk_out/*
 
   release:
     name: Publish GitHub Release & OTA Branch
@@ -121,24 +125,25 @@ jobs:
         run: |
           LOWER_VER=$(cat release_assets/lower_version.txt)
           DISP_VER=$(cat release_assets/display_version.txt)
-          rm -f release_assets/lower_version.txt release_assets/display_version.txt
+          ANDROID_VER=$(cat release_assets/android_version.txt)
+          rm -f release_assets/lower_version.txt release_assets/display_version.txt release_assets/android_version.txt
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             CHANNEL="stable"
-            TITLE="Release ${TAG} (Lower ${LOWER_VER}, Display ${DISP_VER})"
+            TITLE="Release ${TAG} (Lower ${LOWER_VER}, Display ${DISP_VER}, APK ${ANDROID_VER})"
             PRERELEASE="false"
             FW_BRANCH="firmware-stable"
           elif [[ "${{ github.ref }}" == "refs/heads/stable" ]]; then
-            TAG="stable"
+            TAG="release-stable"
             CHANNEL="stable"
-            TITLE="Stable Build (Lower ${LOWER_VER}, Display ${DISP_VER})"
+            TITLE="Stable Build (Lower ${LOWER_VER}, Display ${DISP_VER}, APK ${ANDROID_VER})"
             PRERELEASE="false"
             FW_BRANCH="firmware-stable"
           else
-            TAG="dev"
+            TAG="release-dev"
             CHANNEL="dev"
-            TITLE="Dev Build (Lower ${LOWER_VER}, Display ${DISP_VER})"
+            TITLE="Dev Build (Lower ${LOWER_VER}, Display ${DISP_VER}, APK ${ANDROID_VER})"
             PRERELEASE="true"
             FW_BRANCH="firmware-dev"
           fi
@@ -146,11 +151,11 @@ jobs:
           cd release_assets
           sha256sum ebiketerm_lower.bin ebiketerm_lower_merged.bin ebiketerm_display.bin ebiketerm_display_merged.bin ebiketerm_companion.apk > sha256sums.txt
 
-          python3 - "$CHANNEL" "$LOWER_VER" "$DISP_VER" "${{ github.sha }}" << 'PYEOF'
+          python3 - "$CHANNEL" "$LOWER_VER" "$DISP_VER" "$ANDROID_VER" "${{ github.sha }}" << 'PYEOF'
           import hashlib, json, os, sys
           from datetime import datetime, timezone
 
-          channel, lver, dver, sha = sys.argv[1:5]
+          channel, lver, dver, aver, sha = sys.argv[1:6]
           def info(fn):
               data = open(fn, "rb").read()
               return {"file": fn, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -161,7 +166,7 @@ jobs:
               "built_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "lower":   {"version": lver, "app": info("ebiketerm_lower.bin"),   "merged": info("ebiketerm_lower_merged.bin")},
               "display": {"version": dver, "app": info("ebiketerm_display.bin"), "merged": info("ebiketerm_display_merged.bin")},
-              "android": {"apk": info("ebiketerm_companion.apk")},
+              "android": {"version": aver, "apk": info("ebiketerm_companion.apk")},
           }
           with open("manifest.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, indent=2)
@@ -176,6 +181,7 @@ jobs:
             echo "channel=${CHANNEL}"
             echo "lower_ver=${LOWER_VER}"
             echo "disp_ver=${DISP_VER}"
+            echo "android_ver=${ANDROID_VER}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Update Firmware Channel Branch
@@ -202,7 +208,7 @@ jobs:
             ### Вміст релізу (`${{ steps.prep.outputs.channel }}`)
             - **Lower (ESP32-S3-N16R8):** `${{ steps.prep.outputs.lower_ver }}`
             - **Display (ESP32-C6):** `${{ steps.prep.outputs.disp_ver }}`
-            - **Android Companion:** `ebiketerm_companion.apk`
+            - **Android Companion:** `${{ steps.prep.outputs.android_ver }}` (`ebiketerm_companion.apk`)
             - **Commit:** `${{ github.sha }}`
 
             ### Який файл обрати?

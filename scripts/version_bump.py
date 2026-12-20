@@ -49,7 +49,16 @@ def main():
         except Exception:
             pass
 
-    # Write build_info.h
+    # Write version.txt (used by ESP-IDF esp_app_desc and Android Gradle / CI)
+    version_file = os.path.join(target_dir, "version.txt")
+    with open(version_file, "w", encoding="utf-8") as f:
+        f.write(tag_str + "\n")
+
+    if target == "android":
+        print(f"[ANDROID] Build #{build_num} generated ({tag_str}) -> {version_file}")
+        return
+
+    # Write build_info.h (ESP-IDF firmware targets: lower, display, ...)
     main_dir = os.path.join(target_dir, "main")
     os.makedirs(main_dir, exist_ok=True)
     header_path = os.path.join(main_dir, "build_info.h")
@@ -69,11 +78,6 @@ def main():
 """
     with open(header_path, "w", encoding="utf-8") as f:
         f.write(header_content)
-
-    # Write version.txt for ESP-IDF esp_app_desc
-    version_file = os.path.join(target_dir, "version.txt")
-    with open(version_file, "w", encoding="utf-8") as f:
-        f.write(tag_str + "\n")
 
     print(f"[{target.upper()}] Build #{build_num} generated ({tag_str}) -> {header_path}")
 

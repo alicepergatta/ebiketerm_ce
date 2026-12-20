@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ebiketerm.companion.BuildConfig
 import com.ebiketerm.companion.model.BikeSettings
 import com.ebiketerm.companion.model.VehicleTelemetry
 import com.ebiketerm.companion.ui.theme.*
@@ -636,7 +637,29 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            // Версія застосунку
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "ebiketerm Companion v${BuildConfig.VERSION_NAME}",
+                    color = Color(0xFF64748B),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Build: ${BuildConfig.EBT_BUILD_TAG} (code ${BuildConfig.EBT_BUILD_NUM})",
+                    color = Color(0xFF475569),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
 
         // Warning Dialog: BLE Turn Off
