@@ -1,16 +1,16 @@
 # ebiketerm — розпіновка (pinout)
 
 Джерело: принципові схеми та конфігурація прошивки:
-- `Lower: ESP32, sensors REV: 1.4` (ESP32-S3-Cam N16R8 / VCU)
+- `Lower: ESP32-S3-N16R8, sensors REV: 1.4` (VCU, 16 МБ Flash / 8 МБ PSRAM)
 - `Lower: Commutation, coupling, power distribution REV: 1.1` (крос-плата та комутація)
-- `Display: ESP32-C6 REV: 1.5` (Waveshare ESP32-C6-LCD-1.47, чистий I2C + `IGN_LATCH` на GPIO1)
+- `Display: ESP32-C6 REV: 1.5` ([Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm), чистий I2C + `IGN_LATCH` на GPIO1)
 
 Дві плати на **спільній CAN-шині** (кожна через свій SN65HVD230), 500 кбіт/с.
 VESC на тій самій шині говорить 29-bit extended ID; наші кадри — 11-bit standard.
 
 ---
 
-## 1. LOWER — ESP32-S3 (VCU біля VESC, Rev 1.4)
+## 1. LOWER — `ESP32-S3-N16R8` (VCU біля VESC, Rev 1.4)
 
 Уніфіковані назви сигналів узгоджено зі схемою Rev 1.4:
 
@@ -47,8 +47,8 @@ VESC на тій самій шині говорить 29-bit extended ID; наш
 
 ---
 
-## 2. DISPLAY — ESP32-C6 (Rev 1.5 / Waveshare ESP32-C6-LCD-1.47)
-*(Оновлено для апаратної ревізії Rev 1.5: чистий I2C без конфліктів, живлення від шини)*
+## 2. DISPLAY — ESP32-C6 (Rev 1.5 / [Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm))
+*(Референсна реалізація HMI: чистий I2C без конфліктів, живлення від шини + самопідхват `IGN_LATCH`. Завдяки відкритому CAN-протоколу можна підключити будь-який власний дисплей — VFD, 1602, OLED тощо.)*
 
 | Підсистема | Сигнал | GPIO | Примітка |
 |---|---|---|---|

@@ -1,13 +1,13 @@
 # ebiketerm — технічний статус проєкту
 
-Двоплатна система приладової панелі та VCU для електровелосипеда на спільній шині CAN (500 кбіт/с).
+Двохплатна система приладової панелі та VCU для електровелосипеда на спільній шині CAN (500 кбіт/с).
 Цей документ — актуальний технічний бріф системи. Деталі розпіновки — у [docs/pinout.md](pinout.md), каталог CAN — у [docs/can_message_catalog.md](can_message_catalog.md).
 
 ---
 
 ## 1. Збірка та прошивка
 
-- **ESP-IDF v5.5.1.** Дві незалежні прошивки (`lower/` ESP32-S3 та `display/` ESP32-C6) + спільні компоненти `proto/ebiketerm_proto/` та `edition/ebt_edition/` + мобільний застосунок `android/` (Kotlin / Jetpack Compose).
+- **ESP-IDF v5.5.1.** Дві незалежні прошивки (`lower/` **`ESP32-S3-N16R8`** та `display/` **`ESP32-C6`**) + спільні компоненти `proto/ebiketerm_proto/` та `edition/ebt_edition/` + мобільний застосунок `android/` (Kotlin / Jetpack Compose).
 - **Спільні хедери (`proto/`):** після редагування `proto/ebiketerm_proto/*.h` обов'язково перезбирайте **обидві** плати (`lower` і `display`). Якщо після заміни хедера на Windows з'являється дивна поведінка — виконайте `idf.py fullclean` (при закритому VS Code, щоб `kconfserver` не блокував `build/config.env`).
 - **`CONFIG_FREERTOS_HZ = 1000` на обох платах:** драйв-контур і передача `DRIVE_CMD` працюють на 500 Гц (період 2 мс).
 - **ESP32-C6 (Display): GPIO12 / GPIO13 = нативний USB (D−/D+). Не використовувати.**
@@ -20,8 +20,8 @@
 
 Дві плати + VESC на одній CAN-шині **500 кбіт/с** (термінатори 120 Ω на двох фізичних кінцях).
 
-- **LOWER (ESP32-S3 N16R8)** — VCU / виконавець: майстер VESC, 500 Гц контур тяги, датчики, GPS, RTC, SD-логування, світло/сигнали, Wi-Fi AP Captive Portal / Wi-Fi STA + HTTP + Telnet `:23`, NimBLE GATT v4, менеджер OTA (у т.ч. передача прошивки на Display по CAN).
-- **DISPLAY (ESP32-C6, Waveshare LCD 1.47" 172×320 ST7789)** — HMI: LVGL 8.4 (`LV_MEM_SIZE = 128 KB` у `display/main/lv_conf.h` і `sdkconfig.defaults`), кнопки, локальний 12-біт АЦП газу/гальма, I2C датчики керма (`VEML7700` + `BME280`), самопідхват живлення `IGN_LATCH`.
+- **LOWER (`ESP32-S3-N16R8`)** — VCU / виконавець. Цільова платформа з 16 МБ Flash та 8 МБ PSRAM обрана спеціально із запасом потужності й пам'яті: майстер VESC, 500 Гц контур тяги, датчики, GPS, RTC, SD-логування, світло/сигнали, Wi-Fi AP Captive Portal / Wi-Fi STA + HTTP + Telnet `:23`, NimBLE GATT v4, менеджер OTA (у т.ч. передача прошивки на Display по CAN).
+- **DISPLAY (референс — [Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm), [Wiki](https://docs.waveshare.com/wiki/ESP32-C6-LCD-1.47))** — HMI на 172×320 ST7789 + LVGL 8.4 (`LV_MEM_SIZE = 128 KB` у `display/main/lv_conf.h` і `sdkconfig.defaults`), кнопки, локальний 12-біт АЦП газу/гальма, I2C датчики керма (`VEML7700` + `BME280`), самопідхват живлення `IGN_LATCH`. Протокол відкритий — за бажанням можна зібрати власний кастомний дисплей хоч на **VFD**, хоч на **1602**, хоч на OLED/E-Ink і будь-якому MCU.
 - **VESC** — FW 6.02, **App to Use = No App** (єдине джерело струму — Lower по CAN). VESC використовує 29-bit extended ID; наші кадри — 11-bit standard ID.
 - **Шар редакцій (`edition/ebt_edition/`):** стандартна збірка використовує Community Edition (`[CE]`); підтримує перекриття зовнішнім компонентом через змінну `EBT_OVERLAY_DIR` без форків ядра.
 
@@ -42,18 +42,49 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 
 ## 3. Розпіновка (коротко; повна — [docs/pinout.md](pinout.md))
 
-- **LOWER (ESP32-S3, Rev 1.4):**
-  - `IGN_EN_LWR` **GPIO5** · Speed Hall **GPIO14** · PAS **GPIO13** · Фара low **GPIO7** / high **GPIO6** · Поворотники L **GPIO41** / R **GPIO42** · Стоп **GPIO47** · Гудок (`HORN`) **GPIO8** · Бортовий RGB LED **GPIO48** · Стрічки WS2812 **GPIO11 / GPIO12** · Кнопка/Холл BLE (`LOWER_BT_EN`) **GPIO2** · `VESC_BT_EN` **GPIO21** · Резерв ADC (`main`): газ **GPIO1** (ADC1_CH0), гальмо **GPIO4** (ADC1_CH3) · GPS UART1 RX **GPIO9** / TX **GPIO10** · SDMMC CLK **39** / CMD **38** / D0 **40** · CAN TX **GPIO17** / RX **GPIO18** *(HW 1.1: 18/17)* · I2C0 SDA **GPIO15** / SCL **GPIO16** (`DS3231`, `BME280`, `BMI160`).
-- **DISPLAY (ESP32-C6, Rev 1.5):**
-  - LCD ST7789: MOSI **6**, SCLK **7**, CS **14**, DC **15**, RST **21**, BL **22** · RGB LED **GPIO8** · CAN TX **18** / RX **19** · Кнопки: MODE **0**, PLUS **20**, MINUS **23** · **IGN_LATCH (самопідхват оптопарою)** **GPIO1** *(HW 1.1: GPIO5)* · Газ **GPIO3** (ADC_CH3), Гальмо **GPIO2** (ADC_CH2) · **I2C: SCL GPIO4, SDA GPIO5** (`VEML7700` + `BME280`) · **USB GPIO12/13 не чіпати**.
+### LOWER (`ESP32-S3-N16R8`, Rev 1.4)
+
+| Підсистема | Сигнал(и) | GPIO | Примітка |
+|---|---|---|---|
+| Живлення (self-latch) | `IGN_EN_LWR` | `5` | Самопідхват DC-DC / VESC IGN |
+| CAN (TWAI) | `TX` / `RX` | `17` / `18` | SN65HVD230 *(HW 1.1: `18`/`17`)* |
+| I2C0 | `SDA` / `SCL` | `15` / `16` | `DS3231`, `BME280`, `BMI160` |
+| Датчики руху | `SPD_SENS` / `PAS_SENS` | `14` / `13` | Wheel Hall / PAS через оптопари |
+| Світло (фара) | `HEADLOW` / `HEADHIGH` | `7` / `6` | Ближнє / дальнє світло |
+| Сигнали | `TURN_L` / `TURN_R` / `STOP` / `HORN` | `41` / `42` / `47` / `8` | Поворотники, стоп, гудок |
+| LED WS2812 | `WLED1` / `WLED2` / `BOARD_RGB` | `11` / `12` / `48` | Зовнішні стрічки + бортовий RGB |
+| Bluetooth | `LOWER_BT_EN` / `VESC_BT_EN` | `2` / `21` | Холл TI DRV5033 (`0.5с`/`3с`) / живлення VESC BT |
+| GPS (UART1) | `RX` / `TX` | `9` / `10` | NMEA 9600 бод |
+| SDMMC (1-bit) | `CLK` / `CMD` / `D0` | `39` / `38` / `40` | Бортовий слот MicroSD |
+| Резерв ADC (`main`) | `SPARE1` (газ) / `SPARE2` (гальмо) | `1` / `4` | ADC1_CH0 / ADC1_CH3 (CN4) |
+
+### DISPLAY ([Waveshare ESP32-C6-LCD-1.47](https://www.waveshare.com/esp32-c6-lcd-1.47.htm), Rev 1.5)
+
+| Підсистема | Сигнал(и) | GPIO | Примітка |
+|---|---|---|---|
+| LCD ST7789 (SPI) | `MOSI` / `SCLK` / `CS` / `DC` / `RST` / `BL` | `6` / `7` / `14` / `15` / `21` / `22` | 172×320, ШІМ підсвітки 20 кГц |
+| CAN (TWAI) | `TX` / `RX` | `18` / `19` | SN65HVD230 |
+| I2C (кермо) | `SDA` / `SCL` | `5` / `4` | `VEML7700` + `BME280` *(HW 1.1: `1`/`4`)* |
+| Кнопки | `MODE` / `PLUS` / `MINUS` | `0` / `20` / `23` | Внутрішній pull-up |
+| Живлення (self-latch) | `DISP_IGN_LATCH` | `1` | Оптопара `IGN_EN_DISP` *(HW 1.1: `5`)* |
+| Ручки керування | Газ / Гальмо (12-біт ADC) | `3` / `2` | ADC1_CH3 / ADC1_CH2 |
+| RGB LED | `DISP_RGB_LED` | `8` | Бортовий/кермовий WS2812 |
+| USB (нативний) | `D−` / `D+` | `12` / `13` | **Не займати!** |
 
 ---
 
 ## 4. CAN-протокол (коротко; повний — [docs/can_message_catalog.md](can_message_catalog.md))
 
-- **LOWER → DISPLAY:** `0x100` PRIMARY, `0x101` BATTERY, `0x102` TEMPS, `0x103` TRIP, `0x104` INDIC, `0x105` TIME (локальний час + GPS state/sats), `0x106` MOTOR, `0x107` LOWER_VER, `0x108` DASH_ENV (активний BME280 + мітка `[D]/[L]/[M]` + `VALID`), `0x109` CALIB_TELE, `0x10A` PULSE_TELE, `0x10B` WIFI_IP, `0x10E` LOWER_HB, `0x1E0/0x1E1` OTA.
-- **DISPLAY → LOWER:** `0x201` USER_CMD, `0x202` DRIVE_CMD (500 Гц, єдиний 12-біт кадр газу+гальма), `0x203` SETTINGS_WR, `0x205` DISP_SENSORS (`VEML7700` lux), `0x206` DISP_ENV (`Display BME280`), `0x207` SCREEN_VER, `0x20E` SCREEN_HB (32-біт `uptime_s` + `reset_reason` + `brightness`), `0x2E0` OTA_ACK.
-- **Резерв розширень (`0x300..0x4FF`):** діапазони `T-Box` (`0x300..0x3FF`) та `BMS/AUX` (`0x400..0x4FF`) зафіксовано в `proto/ebiketerm_proto/` зі 100% зворотною сумісністю.
+| Напрямок | CAN ID | Призначення |
+|---|---|---|
+| **LOWER → DISPLAY** | `0x100..0x106` | `PRIMARY`, `BATTERY`, `TEMPS`, `TRIP`, `INDIC`, `TIME` (локальний + GPS), `MOTOR` |
+| **LOWER → DISPLAY** | `0x107..0x10B` | `LOWER_VER`, `DASH_ENV` (`[D]/[L]/[M]`), `CALIB_TELE`, `PULSE_TELE`, `WIFI_IP` |
+| **LOWER → DISPLAY** | `0x10E`, `0x1E0..0x1E1` | `LOWER_HB` (heartbeat), CAN OTA команди й чанки |
+| **DISPLAY → LOWER** | `0x201..0x203` | `USER_CMD`, `DRIVE_CMD` (500 Гц, 12-біт газ+гальмо), `SETTINGS_WR` |
+| **DISPLAY → LOWER** | `0x205..0x207` | `DISP_SENSORS` (`VEML7700` lux), `DISP_ENV` (`Display BME280`), `SCREEN_VER` |
+| **DISPLAY → LOWER** | `0x20E`, `0x2E0` | `SCREEN_HB` (32-біт `uptime_s` + `reset_reason` + `bl%`), CAN OTA ACK |
+| **Резерв розширень** | `0x300..0x3FF` | `T-Box` (телематика, навігація, команди, політики, OTA) |
+| **Резерв розширень** | `0x400..0x4FF` | `BMS` (комірки/температури) та `AUX` (серво) |
 
 ### Ключі `SETTINGS_WR` (`0x203`, канонічно в `proto/ebiketerm_proto/ebt_can_msgs.h`)
 
@@ -136,4 +167,4 @@ Wi-Fi працює на Core 0 із високим пріоритетом, то�
 - [ ] **Розширена світлотехніка та WS2812:** підключення зовнішніх поворотників/стоп-сигналу/дальнього світла, динамічні режими Underglow ([UNDERGLOW_SPEC.md](UNDERGLOW_SPEC.md)) та передня стрічка на кермі (`GPIO8`).
 - [ ] **Локалізація (i18n):** централізована таблиця `EN / UA` для меню дисплея + дисклеймер у Dev Menu.
 - [ ] **Безпека порталу / консолі:** опціональний пароль адміна на веб-портал та захищений доступ (`SSH` / авторизація).
-- [ ] **Екосистема `T-Box` і `BMS`:** прийом кадрів `0x300..0x410` (телематика, анти-РЕБ навігація, `FIND_ME`, сигналізація, розумна BMS) та тест 9-DOF IMU **GY-BMX160** на кермі.
+- [ ] **Екосистема `T-Box`, `BMS` і компас на кермі:** прийом кадрів `0x300..0x410` (телематика, анти-РЕБ навігація, `FIND_ME`, сигналізація, розумна BMS) та додавання магнітометра/компаса (`GY-BMX160`, 9-DOF) на шину I2C керма на додачу до вже працюючих `VEML7700` + `BME280`.
