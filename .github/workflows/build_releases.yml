@@ -1,79 +1,195 @@
-name: Build & Release Firmware
+name: Build & Release Firmware + Android APK
 
 on:
   push:
     branches:
-      - main
+      - stable
+      - dev
     tags:
       - 'v*'
+    paths:
+      - 'lower/**'
+      - 'display/**'
+      - 'proto/**'
+      - 'edition/**'
+      - 'android/**'
+      - 'scripts/version_bump.py'
+      - 'scripts/copy_named_bin.py'
+      - '.github/workflows/build_releases.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build Firmware (ESP32-S3 / ESP32-C6)
+  build-firmware:
+    name: Build Lower (ESP32-S3) & Display (ESP32-C6)
     runs-on: ubuntu-24.04
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Build Lower (ESP32-S3) in ESP-IDF container
+      - name: Build Lower (ESP32-S3) in ESP-IDF 5.5
         run: |
           docker run --rm -v "$PWD":/project -w /project espressif/idf:release-v5.5 /bin/bash -c "
-            git config --global --add safe.directory /project && \
-            cd lower && \
-            idf.py build && \
-            cd build && \
+            git config --global --add safe.directory /project &&
+            cd lower &&
+            idf.py build &&
+            cd build &&
             python3 -m esptool --chip esp32s3 merge_bin -o ebiketerm_lower_merged.bin @flash_args
           "
 
-      - name: Build Display (ESP32-C6) in ESP-IDF container
+      - name: Build Display (ESP32-C6) in ESP-IDF 5.5
         run: |
           docker run --rm -v "$PWD":/project -w /project espressif/idf:release-v5.5 /bin/bash -c "
-            git config --global --add safe.directory /project && \
-            cd display && \
-            idf.py build && \
-            cd build && \
+            git config --global --add safe.directory /project &&
+            cd display &&
+            idf.py build &&
+            cd build &&
             python3 -m esptool --chip esp32c6 merge_bin -o ebiketerm_display_merged.bin @flash_args
           "
 
-      - name: Prepare Release Artifacts
+      - name: Collect Firmware Artifacts
+        run: |
+          mkdir -p fw_out
+          cp lower/build/ebiketerm_lower.bin fw_out/
+          cp lower/build/ebiketerm_lower_merged.bin fw_out/
+          cp display/build/ebiketerm_display.bin fw_out/
+          cp display/build/ebiketerm_display_merged.bin fw_out/
+          tr -d '\r\n' < lower/version.txt > fw_out/lower_version.txt
+          tr -d '\r\n' < display/version.txt > fw_out/display_version.txt
+
+      - name: Upload Firmware Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-binaries
+          path: fw_out/*
+
+  build-android:
+    name: Build Android Companion APK
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle -p android assembleDebug --no-daemon
+
+      - name: Collect APK
+        run: |
+          mkdir -p apk_out
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk_out/ebiketerm_companion.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: apk_out/ebiketerm_companion.apk
+
+  release:
+    name: Publish GitHub Release & OTA Branch
+    runs-on: ubuntu-24.04
+    needs: [build-firmware, build-android]
+    steps:
+      - name: Download Firmware Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-binaries
+          path: release_assets
+
+      - name: Download APK Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release_assets
+
+      - name: Prepare Manifest, Checksums & Release Metadata
         id: prep
         run: |
-          mkdir -p release_assets
-          cp lower/build/ebiketerm_lower.bin release_assets/
-          cp lower/build/ebiketerm_lower_merged.bin release_assets/
-          cp display/build/ebiketerm_display.bin release_assets/
-          cp display/build/ebiketerm_display_merged.bin release_assets/
-
-          cd release_assets
-          sha256sum * > sha256sums.txt
-          cd ..
+          LOWER_VER=$(cat release_assets/lower_version.txt)
+          DISP_VER=$(cat release_assets/display_version.txt)
+          rm -f release_assets/lower_version.txt release_assets/display_version.txt
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "tag_name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-            echo "release_name=Release ${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            TAG="${GITHUB_REF#refs/tags/}"
+            CHANNEL="stable"
+            TITLE="Release ${TAG} (Lower ${LOWER_VER}, Display ${DISP_VER})"
+            PRERELEASE="false"
+            FW_BRANCH="firmware-stable"
+          elif [[ "${{ github.ref }}" == "refs/heads/stable" ]]; then
+            TAG="stable"
+            CHANNEL="stable"
+            TITLE="Stable Build (Lower ${LOWER_VER}, Display ${DISP_VER})"
+            PRERELEASE="false"
+            FW_BRANCH="firmware-stable"
           else
-            echo "tag_name=latest" >> "$GITHUB_OUTPUT"
-            echo "release_name=Latest Automated Build" >> "$GITHUB_OUTPUT"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            TAG="dev"
+            CHANNEL="dev"
+            TITLE="Dev Build (Lower ${LOWER_VER}, Display ${DISP_VER})"
+            PRERELEASE="true"
+            FW_BRANCH="firmware-dev"
           fi
 
-      - name: Update firmware-latest branch (for SSH Deploy Key flasher)
+          cd release_assets
+          sha256sum ebiketerm_lower.bin ebiketerm_lower_merged.bin ebiketerm_display.bin ebiketerm_display_merged.bin ebiketerm_companion.apk > sha256sums.txt
+
+          python3 - "$CHANNEL" "$LOWER_VER" "$DISP_VER" "${{ github.sha }}" << 'PYEOF'
+          import hashlib, json, os, sys
+          from datetime import datetime, timezone
+
+          channel, lver, dver, sha = sys.argv[1:5]
+          def info(fn):
+              data = open(fn, "rb").read()
+              return {"file": fn, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+          manifest = {
+              "channel": channel,
+              "commit": sha[:12],
+              "built_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "lower":   {"version": lver, "app": info("ebiketerm_lower.bin"),   "merged": info("ebiketerm_lower_merged.bin")},
+              "display": {"version": dver, "app": info("ebiketerm_display.bin"), "merged": info("ebiketerm_display_merged.bin")},
+              "android": {"apk": info("ebiketerm_companion.apk")},
+          }
+          with open("manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+          PYEOF
+          cd ..
+
+          {
+            echo "tag_name=${TAG}"
+            echo "release_name=${TITLE}"
+            echo "prerelease=${PRERELEASE}"
+            echo "fw_branch=${FW_BRANCH}"
+            echo "channel=${CHANNEL}"
+            echo "lower_ver=${LOWER_VER}"
+            echo "disp_ver=${DISP_VER}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Update Firmware Channel Branch
         run: |
           cd release_assets
           git init
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add .
-          git commit -m "Automated build from ${{ github.sha }}"
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/firmware-latest
+          git commit -m "Automated ${{ steps.prep.outputs.channel }} build: lower ${{ steps.prep.outputs.lower_ver }}, display ${{ steps.prep.outputs.disp_ver }} (${{ github.sha }})"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/${{ steps.prep.outputs.fw_branch }}"
+          if [[ "${{ steps.prep.outputs.channel }}" == "stable" ]]; then
+            git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/firmware-latest
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -81,11 +197,25 @@ jobs:
           tag_name: ${{ steps.prep.outputs.tag_name }}
           name: ${{ steps.prep.outputs.release_name }}
           prerelease: ${{ steps.prep.outputs.prerelease }}
+          make_latest: ${{ steps.prep.outputs.channel == 'stable' && 'true' || 'false' }}
+          body: |
+            ### Вміст релізу (`${{ steps.prep.outputs.channel }}`)
+            - **Lower (ESP32-S3-N16R8):** `${{ steps.prep.outputs.lower_ver }}`
+            - **Display (ESP32-C6):** `${{ steps.prep.outputs.disp_ver }}`
+            - **Android Companion:** `ebiketerm_companion.apk`
+            - **Commit:** `${{ github.sha }}`
+
+            ### Який файл обрати?
+            - **OTA-оновлення (`/ota`) або оновлення вже прошитої плати (`0x20000`, зберігає NVS/ODO/калібрування):** `ebiketerm_lower.bin` / `ebiketerm_display.bin`
+            - **Перша прошивка порожнього ESP32 з нуля (один файл на адресу `0x0`):** `ebiketerm_lower_merged.bin` / `ebiketerm_display_merged.bin`
+            - **Смартфон Android:** `ebiketerm_companion.apk`
           files: |
             release_assets/ebiketerm_lower.bin
             release_assets/ebiketerm_lower_merged.bin
             release_assets/ebiketerm_display.bin
             release_assets/ebiketerm_display_merged.bin
+            release_assets/ebiketerm_companion.apk
+            release_assets/manifest.json
             release_assets/sha256sums.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
