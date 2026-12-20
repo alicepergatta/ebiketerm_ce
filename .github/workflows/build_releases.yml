@@ -1,0 +1,91 @@
+name: Build & Release Firmware
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Firmware (ESP32-S3 / ESP32-C6)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build Lower (ESP32-S3) in ESP-IDF container
+        run: |
+          docker run --rm -v "$PWD":/project -w /project espressif/idf:release-v5.5 /bin/bash -c "
+            git config --global --add safe.directory /project && \
+            cd lower && \
+            idf.py build && \
+            cd build && \
+            python3 -m esptool --chip esp32s3 merge_bin -o ebiketerm_lower_merged.bin @flash_args
+          "
+
+      - name: Build Display (ESP32-C6) in ESP-IDF container
+        run: |
+          docker run --rm -v "$PWD":/project -w /project espressif/idf:release-v5.5 /bin/bash -c "
+            git config --global --add safe.directory /project && \
+            cd display && \
+            idf.py build && \
+            cd build && \
+            python3 -m esptool --chip esp32c6 merge_bin -o ebiketerm_display_merged.bin @flash_args
+          "
+
+      - name: Prepare Release Artifacts
+        id: prep
+        run: |
+          mkdir -p release_assets
+          cp lower/build/ebiketerm_lower.bin release_assets/
+          cp lower/build/ebiketerm_lower_merged.bin release_assets/
+          cp display/build/ebiketerm_display.bin release_assets/
+          cp display/build/ebiketerm_display_merged.bin release_assets/
+
+          cd release_assets
+          sha256sum * > sha256sums.txt
+          cd ..
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "tag_name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "release_name=Release ${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_name=latest" >> "$GITHUB_OUTPUT"
+            echo "release_name=Latest Automated Build" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update firmware-latest branch (for SSH Deploy Key flasher)
+        run: |
+          cd release_assets
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Automated build from ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/firmware-latest
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag_name }}
+          name: ${{ steps.prep.outputs.release_name }}
+          prerelease: ${{ steps.prep.outputs.prerelease }}
+          files: |
+            release_assets/ebiketerm_lower.bin
+            release_assets/ebiketerm_lower_merged.bin
+            release_assets/ebiketerm_display.bin
+            release_assets/ebiketerm_display_merged.bin
+            release_assets/sha256sums.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

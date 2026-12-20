@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="100%" height="100%" style="background:#181a1f; font-family:system-ui, -apple-system, sans-serif;">
+  <style>
+    .title { font-weight: bold; font-size: 20px; fill: #f39c12; text-anchor: middle; }
+    .subtitle { font-size: 14px; fill: #abb2bf; text-anchor: middle; }
+    .conn-label { font-size: 16px; font-weight: bold; fill: #e5c07b; text-anchor: middle; }
+    .pin-label { font-size: 13px; font-weight: bold; }
+    .pin-desc { font-size: 12px; fill: #abb2bf; }
+    .border-line { stroke: #3e4451; stroke-dasharray: 4,4; stroke-width: 1; }
+  </style>
+
+  <!-- Title -->
+  <text x="400" y="32" class="title">JULET 3-PIN CONNECTOR PINOUT (THROTTLE / BRAKE)</text>
+  <text x="400" y="54" class="subtitle">Вологозахисний роз'єм 3-pin (Жовтий) — Ручка газу / ДХ пігтейл</text>
+
+  <!-- ==================== FEMALE CONNECTOR (LEFT) ==================== -->
+  <g transform="translate(180, 185)">
+    <!-- Outer Black Housing -->
+    <circle cx="0" cy="0" r="90" fill="#21252b" stroke="#3e4451" stroke-width="4"/>
+    <!-- Yellow Inner Face -->
+    <circle cx="0" cy="0" r="74" fill="#d68910" stroke="#b7760c" stroke-width="3"/>
+
+    <!-- Keyway Ridge at Top -->
+    <rect x="-6" y="-74" width="12" height="14" fill="#21252b" rx="2"/>
+
+    <!-- Pin 1: Left / Red / Signal (Socket) -->
+    <circle cx="-34" cy="-12" r="9" fill="#e06c75" stroke="#21252b" stroke-width="2.5"/>
+    <circle cx="-34" cy="-12" r="3.5" fill="#181a1f"/>
+    <text x="-34" y="-7" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle">1</text>
+
+    <!-- Pin 3: Right / Black / +3.3V VCC (Socket) -->
+    <circle cx="34" cy="-12" r="9" fill="#000000" stroke="#abb2bf" stroke-width="2.5"/>
+    <circle cx="34" cy="-12" r="3.5" fill="#181a1f"/>
+    <text x="34" y="-7" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle">3</text>
+
+    <!-- Pin 2: Bottom / Blue / GND (Socket) -->
+    <circle cx="0" cy="38" r="9" fill="#61afef" stroke="#21252b" stroke-width="2.5"/>
+    <circle cx="0" cy="38" r="3.5" fill="#181a1f"/>
+    <text x="0" y="43" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle">2</text>
+
+    <!-- Label -->
+    <text x="0" y="118" class="conn-label">FEMALE (Гніздо на дроті ручки)</text>
+    <text x="0" y="136" class="subtitle">Вид з торця на гніздо (отвори)</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="400" y1="75" x2="400" y2="350" class="border-line"/>
+
+  <!-- ==================== MALE CONNECTOR (RIGHT) ==================== -->
+  <g transform="translate(620, 185)">
+    <!-- Outer Black Housing -->
+    <circle cx="0" cy="0" r="90" fill="#21252b" stroke="#3e4451" stroke-width="4"/>
+    <!-- Yellow Inner Ring -->
+    <circle cx="0" cy="0" r="74" fill="#d68910" stroke="#b7760c" stroke-width="3"/>
+    <circle cx="0" cy="0" r="66" fill="#1e2227"/>
+
+    <!-- Keyway / Notch at Top -->
+    <path d="M -8 -66 L 8 -66 L 6 -52 L -6 -52 Z" fill="#d68910"/>
+
+    <!-- Pin 3: Left / Black / +3.3V (VCC) -->
+    <circle cx="-34" cy="-12" r="9" fill="#000000" stroke="#abb2bf" stroke-width="2.5"/>
+    <text x="-34" y="-7" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle">3</text>
+
+    <!-- Pin 1: Right / Red / Signal -->
+    <circle cx="34" cy="-12" r="9" fill="#e06c75" stroke="#ffffff" stroke-width="2.5"/>
+    <text x="34" y="-7" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle">1</text>
+
+    <!-- Pin 2: Bottom / Blue / GND -->
+    <circle cx="0" cy="38" r="9" fill="#61afef" stroke="#ffffff" stroke-width="2.5"/>
+    <text x="0" y="43" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle">2</text>
+
+    <!-- Label -->
+    <text x="0" y="118" class="conn-label">MALE (Вилка на кабелі борту)</text>
+    <text x="0" y="136" class="subtitle">Вид з торця на штирі</text>
+  </g>
+
+  <!-- ==================== PINOUT TABLE LEGEND ==================== -->
+  <g transform="translate(110, 365)">
+    <circle cx="0" cy="0" r="6" fill="#e06c75"/>
+    <text x="14" y="5" fill="#e06c75" class="pin-label">Пін 1 [Червоний]:</text>
+    <text x="145" y="5" class="pin-desc">SIGNAL (0.8–4.2 В ДХ вихід)</text>
+
+    <circle cx="280" cy="0" r="6" fill="#61afef"/>
+    <text x="294" y="5" fill="#61afef" class="pin-label">Пін 2 [Синій]:</text>
+    <text x="390" y="5" class="pin-desc">GND (Загальний мінус)</text>
+
+    <circle cx="480" cy="0" r="6" fill="#000000" stroke="#abb2bf" stroke-width="1.5"/>
+    <text x="494" y="5" fill="#ffffff" class="pin-label">Пін 3 [Чорний]:</text>
+    <text x="610" y="5" class="pin-desc">+3.3V (VCC живлення, ТИМЧАСОВО)</text>
+  </g>
+</svg>

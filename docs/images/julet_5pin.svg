@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 440" width="100%" height="100%" style="background:#181a1f; font-family:system-ui, -apple-system, sans-serif;">
+  <style>
+    .title { font-weight: bold; font-size: 20px; fill: #2ecc71; text-anchor: middle; }
+    .subtitle { font-size: 14px; fill: #abb2bf; text-anchor: middle; }
+    .conn-label { font-size: 16px; font-weight: bold; fill: #98c379; text-anchor: middle; }
+    .pin-label { font-size: 13px; font-weight: bold; }
+    .pin-desc { font-size: 12px; fill: #abb2bf; }
+    .border-line { stroke: #3e4451; stroke-dasharray: 4,4; stroke-width: 1; }
+  </style>
+
+  <!-- Title -->
+  <text x="400" y="32" class="title">JULET 5-PIN CONNECTOR PINOUT (LOWER &lt;-&gt; DISPLAY)</text>
+  <text x="400" y="54" class="subtitle">Вологозахисний роз'єм 5-pin (Зелений) — Міжплатний кабель живлення, CAN та IGN</text>
+
+  <!-- ==================== MALE CONNECTOR (LEFT) ==================== -->
+  <g transform="translate(180, 185)">
+    <!-- Outer Black Housing -->
+    <circle cx="0" cy="0" r="90" fill="#21252b" stroke="#3e4451" stroke-width="4"/>
+    <!-- Green Inner Ring -->
+    <circle cx="0" cy="0" r="74" fill="#27ae60" stroke="#1e8449" stroke-width="3"/>
+    <circle cx="0" cy="0" r="66" fill="#1e2227"/>
+
+    <!-- Keyway / Notch at Top -->
+    <path d="M -8 -66 L 8 -66 L 6 -52 L -6 -52 Z" fill="#27ae60"/>
+
+    <!-- Pin 10:00 (Top-Left): GREEN (IGN) -->
+    <circle cx="-32" cy="-24" r="8.5" fill="#98c379" stroke="#ffffff" stroke-width="2"/>
+    <text x="-32" y="-20" fill="#181a1f" font-size="8.5" font-weight="bold" text-anchor="middle">IGN</text>
+
+    <!-- Pin 2:00 (Top-Right): RED (+5V) -->
+    <circle cx="32" cy="-24" r="8.5" fill="#e06c75" stroke="#ffffff" stroke-width="2"/>
+    <text x="32" y="-20" fill="#ffffff" font-size="9" font-weight="bold" text-anchor="middle">+5V</text>
+
+    <!-- Pin 8:00 (Mid-Left): BLUE (CAN_L) -->
+    <circle cx="-32" cy="18" r="8.5" fill="#61afef" stroke="#ffffff" stroke-width="2"/>
+    <text x="-32" y="22" fill="#ffffff" font-size="9" font-weight="bold" text-anchor="middle">L</text>
+
+    <!-- Pin 4:00 (Mid-Right): YELLOW (CAN_H) -->
+    <circle cx="32" cy="18" r="8.5" fill="#e5c07b" stroke="#ffffff" stroke-width="2"/>
+    <text x="32" y="22" fill="#181a1f" font-size="9" font-weight="bold" text-anchor="middle">H</text>
+
+    <!-- Pin 6:00 (Bottom-Center): BLACK (GND) -->
+    <circle cx="0" cy="42" r="8.5" fill="#000000" stroke="#abb2bf" stroke-width="2"/>
+    <text x="0" y="46" fill="#ffffff" font-size="8.5" font-weight="bold" text-anchor="middle">GND</text>
+
+    <!-- Label -->
+    <text x="0" y="118" class="conn-label">MALE (Штирі)</text>
+    <text x="0" y="136" class="subtitle">Вид з торця на вилку</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="400" y1="75" x2="400" y2="350" class="border-line"/>
+
+  <!-- ==================== FEMALE CONNECTOR (RIGHT) ==================== -->
+  <g transform="translate(620, 185)">
+    <!-- Outer Black Housing -->
+    <circle cx="0" cy="0" r="90" fill="#21252b" stroke="#3e4451" stroke-width="4"/>
+    <!-- Green Inner Face -->
+    <circle cx="0" cy="0" r="74" fill="#27ae60" stroke="#1e8449" stroke-width="3"/>
+
+    <!-- Keyway Ridge at Top -->
+    <rect x="-6" y="-74" width="12" height="14" fill="#21252b" rx="2"/>
+
+    <!-- Socket 10:00 (Top-Left): RED (+5V) -->
+    <circle cx="-32" cy="-24" r="8.5" fill="#e06c75" stroke="#21252b" stroke-width="2"/>
+    <circle cx="-32" cy="-24" r="3.5" fill="#181a1f"/>
+
+    <!-- Socket 2:00 (Top-Right): GREEN (IGN) -->
+    <circle cx="32" cy="-24" r="8.5" fill="#98c379" stroke="#21252b" stroke-width="2"/>
+    <circle cx="32" cy="-24" r="3.5" fill="#181a1f"/>
+
+    <!-- Socket 8:00 (Mid-Left): YELLOW (CAN_H) -->
+    <circle cx="-32" cy="18" r="8.5" fill="#e5c07b" stroke="#21252b" stroke-width="2"/>
+    <circle cx="-32" cy="18" r="3.5" fill="#181a1f"/>
+
+    <!-- Socket 4:00 (Mid-Right): BLUE (CAN_L) -->
+    <circle cx="32" cy="18" r="8.5" fill="#61afef" stroke="#21252b" stroke-width="2"/>
+    <circle cx="32" cy="18" r="3.5" fill="#181a1f"/>
+
+    <!-- Socket 6:00 (Bottom-Center): BLACK (GND) -->
+    <circle cx="0" cy="42" r="8.5" fill="#000000" stroke="#abb2bf" stroke-width="2"/>
+    <circle cx="0" cy="42" r="3.5" fill="#181a1f"/>
+
+    <!-- Label -->
+    <text x="0" y="118" class="conn-label">FEMALE (Гніздо)</text>
+    <text x="0" y="136" class="subtitle">Вид з торця на гніздо</text>
+  </g>
+
+  <!-- ==================== PINOUT TABLE LEGEND ==================== -->
+  <g transform="translate(60, 365)">
+    <!-- Red -->
+    <circle cx="10" cy="0" r="6" fill="#e06c75"/>
+    <text x="24" y="5" fill="#e06c75" class="pin-label">Червоний:</text>
+    <text x="100" y="5" class="pin-desc">+5V (Живлення дисплея)</text>
+
+    <!-- Blue -->
+    <circle cx="270" cy="0" r="6" fill="#61afef"/>
+    <text x="284" y="5" fill="#61afef" class="pin-label">Синій:</text>
+    <text x="330" y="5" class="pin-desc">CAN_L (Диф. лінія Low)</text>
+
+    <!-- Black -->
+    <circle cx="490" cy="0" r="6" fill="#000000" stroke="#abb2bf" stroke-width="1.5"/>
+    <text x="504" y="5" fill="#ffffff" class="pin-label">Чорний:</text>
+    <text x="565" y="5" class="pin-desc">GND (Загальна земля)</text>
+
+    <!-- Green -->
+    <circle cx="10" cy="28" r="6" fill="#98c379"/>
+    <text x="24" y="33" fill="#98c379" class="pin-label">Зелений:</text>
+    <text x="90" y="33" class="pin-desc">IGN (Запалювання / MOSFET self-latch)</text>
+
+    <!-- Yellow -->
+    <circle cx="360" cy="28" r="6" fill="#e5c07b"/>
+    <text x="374" y="33" fill="#e5c07b" class="pin-label">Жовтий:</text>
+    <text x="435" y="33" class="pin-desc">CAN_H (Диф. лінія High)</text>
+  </g>
+</svg>

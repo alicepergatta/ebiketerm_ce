@@ -1,0 +1,57 @@
+# ESP-IDF build artifacts (per-project)
+**/build/
+**/sdkconfig.old
+**/managed_components/
+**/dependencies.lock
+# керовані компоненти тягне менеджер; sdkconfig.defaults — комітимо
+*.tmp
+.DS_Store
+# graphify: згенерована карта проєкту, перебудовується з коду post-commit хуком
+graphify-out/
+# локальні налаштування Claude Code та VS Code (шляхи до ESP-IDF/портів — у кожного свої)
+**/.claude/
+**/.vscode/settings.json
+
+# Локальні налаштування розробника, ключі та конфіденційні скрипти
+tools/local/
+*.key
+*.pem
+*.pub
+*.env
+*.env.*
+.env
+.github_token
+*.token
+*.credentials
+id_rsa*
+id_ed25519*
+*.pfx
+*.p12
+*.crt
+*.ovpn
+*.log
+local_config.json
+__pycache__/
+*.pyc
+
+
+tools/FusionBridge/bridge/
+tools/dev_private/FusionBridge/bridge/
+
+# Тимчасові скріншоти, дампи екранів та тестові утиліти
+screenshots/
+tools/scrcpy/
+tools/*.png
+tools/*.jpg
+tools/*.bmp
+tools/*.xml
+tools/pull_pin.py
+tools/read_com.py
+tools/reboot_disp.py
+tools/test_*.py
+/*.png
+/*.bmp
+android/.gradle/
+android/local.properties
+android/app/build/
+
