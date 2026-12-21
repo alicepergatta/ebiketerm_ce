@@ -17,6 +17,7 @@
 #include "bme280.h"
 #include "bmi160.h"
 #include "ble_server.h"
+#include "disp_snap.h"
 #include "ebt_can_ids.h"
 #include "ebt_can_msgs.h"
 #include "ebt_enums.h"
@@ -249,6 +250,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
     uint32_t total_ram = heap_caps_get_total_size(MALLOC_CAP_DEFAULT);
     uint32_t used_ram = (total_ram > free_ram) ? (total_ram - free_ram) : 0;
     unsigned int ram_pct = total_ram ? (unsigned int)((used_ram * 100ULL) / total_ram) : 0;
+    SysMetrics sys = sys_metrics_get();
 
     float tl = 0.0f, pl = 0.0f, hl = 0.0f;
     bool lwr_ok = bme280_get_data(&tl, &pl, &hl);
@@ -297,19 +299,24 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<tr><td class='k'>VESC</td><td>%s</td></tr>"
         "<tr><td class='k'>RTC</td><td>%s</td></tr>"
         "<tr><td class='k'>GPS</td><td>%s</td></tr>"
-        "<tr><td class='k'>RAM Lower</td><td>%lu KB / %lu KB (%u%%)</td></tr>"
+        "<tr><td class='k'>CPU Lower</td><td>%.1f%% (C0: %.1f%% / C1: %.1f%%)</td></tr>"
+        "<tr><td class='k'>RAM Lower</td><td>%lu / %lu KB (%u%%) · Int %lu KB · PSRAM %lu KB</td></tr>"
         "<tr><td class='k'>Прошивка</td><td>%s</td></tr>"
         "</table>"
         "<p class='warn'>Поки портал увімкнено, тяга заблокована, а запис логу на паузі.</p>"
+        "<a class='btn' href='/screen'>Екран дисплея</a>"
         "<a class='btn' href='/logs'>Логи на SD</a>"
         "<a class='btn' href='/pas'>Осцилограф PAS</a>"
+        "<a class='btn' href='/vesc'>Діагностика VESC</a>"
         "<a class='btn pri' href='/ota'>Оновлення прошивки (OTA)</a>",
         live.voltage, (unsigned)live.battery_percent,
         live.odo_km, live.trip_km, live.trip_wh,
         live.temp_mosfet, live.temp_motor,
         env_res_cell, env_disp_cell, env_lwr_cell, lux_cell,
         vesc_online() ? "на зв'язку" : "нема", rtc_cell, gps_cell,
+        sys.cpu_pct, sys.cpu0_pct, sys.cpu1_pct,
         (unsigned long)(used_ram / 1024), (unsigned long)(total_ram / 1024), ram_pct,
+        (unsigned long)(sys.heap_int / 1024), (unsigned long)(sys.psram_free / 1024),
         EBT_BUILD_STR);
     httpd_resp_sendstr_chunk(req, b);
 
@@ -361,6 +368,23 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         st.tz_dst_mode == 2 ? " selected" : "",
         (unsigned)st.screensaver_timeout_min,
         (unsigned)st.ws2812_r, (unsigned)st.ws2812_g, (unsigned)st.ws2812_b);
+    httpd_resp_sendstr_chunk(req, b);
+
+    snprintf(b, sizeof(b),
+        "<h2>PAS (3-провідний Hall-effect)</h2>"
+        "<label><span>Магнітів на диску (4..36)</span><input name='pas_mag' type='number' min='4' max='36' value='%u'></label>"
+        "<label><span>Детектор напряму (FWD/REV)</span><select name='pas_de'>"
+        "<option value='1'%s>Увімкнено</option><option value='0'%s>Вимкнено</option></select></label>"
+        "<label><span>Інверсія напряму</span><select name='pas_inv'>"
+        "<option value='0'%s>FWD &gt; REV (типовий)</option><option value='1'%s>FWD &lt; REV (інверт.)</option></select></label>"
+        "<label><span>Поріг FWD, Duty_H %%</span><input name='pas_fwd' type='number' step='0.5' min='30' max='90' value='%.1f'></label>"
+        "<label><span>Поріг REV, Duty_H %%</span><input name='pas_rev' type='number' step='0.5' min='10' max='70' value='%.1f'></label>"
+        "<label><span>Підтвердження FWD, імп. (1..5)</span><input name='pas_cfm' type='number' min='1' max='5' value='%u'></label>",
+        (unsigned)st.pas_magnets,
+        st.pas_dir_en ? " selected" : "", !st.pas_dir_en ? " selected" : "",
+        !st.pas_dir_invert ? " selected" : "", st.pas_dir_invert ? " selected" : "",
+        st.pas_duty_fwd_x2 * 0.5f, st.pas_duty_rev_x2 * 0.5f,
+        (unsigned)st.pas_dir_confirm);
     httpd_resp_sendstr_chunk(req, b);
 
     // ── режими їзди (N,1..5) ──
@@ -481,6 +505,15 @@ static esp_err_t save_post(httpd_req_t *req)
     d.setWs2812Color(rgb_r, rgb_g, rgb_b);
     ws2812_set_color(rgb_r, rgb_g, rgb_b);
 
+    d.setPasDirConfig(
+        (uint8_t)form_int(body, "pas_mag", st.pas_magnets),
+        (uint8_t)form_int(body, "pas_de",  st.pas_dir_en),
+        (uint8_t)form_int(body, "pas_inv", st.pas_dir_invert),
+        form_float(body, "pas_fwd", st.pas_duty_fwd_x2 * 0.5f),
+        form_float(body, "pas_rev", st.pas_duty_rev_x2 * 0.5f),
+        (uint8_t)form_int(body, "pas_cfm", st.pas_dir_confirm)
+    );
+
     // режими: m0s/m0d/m0e/m0v ... m5v
     for (uint8_t i = 0; i < RIDE_MODE_COUNT; i++) {
         RideModeConfig m = d.getModeConfig(i);
@@ -543,6 +576,229 @@ static esp_err_t save_post(httpd_req_t *req)
 }
 
 // POST /act — фара / скидання trip
+static esp_err_t vesc_page_get(httpd_req_t *req);
+
+static void vesc_send_hex_chunks(httpd_req_t *req, const uint8_t *buf, int len)
+{
+    char line[80];
+    for (int r = 0; r < len; r += 16) {
+        int p = snprintf(line, sizeof(line), "%04X: ", r);
+        for (int c = 0; c < 16 && r + c < len; c++) {
+            p += snprintf(line + p, sizeof(line) - p, "%02X ", buf[r + c]);
+        }
+        line[p++] = '\n';
+        line[p] = '\0';
+        httpd_resp_sendstr_chunk(req, line);
+    }
+}
+
+static void vesc_send_dump_text_chunks(httpd_req_t *req)
+{
+    const vesc_bind_report_t *rep = vesc_id_get_report();
+    const vesc_id_t *id = vesc_id_get();
+    const vesc_id_t *st = vesc_id_get_stored();
+    const vesc_mcconf_t *mc = vesc_mcconf_get_live();
+    char hdr[512];
+
+    char uuid_hex[40] = "none";
+    const vesc_id_t *u = id->valid ? id : (st->valid ? st : NULL);
+    if (u) {
+        int p = 0;
+        for (int i = 0; i < 12; i++) {
+            p += snprintf(uuid_hex + p, sizeof(uuid_hex) - p, "%02X%s", u->uuid[i], (i == 11) ? "" : ":");
+        }
+    }
+
+    snprintf(hdr, sizeof(hdr),
+        "# ebiketerm VESC diagnostic report\n"
+        "build=%s\n"
+        "status=%s\n"
+        "can_online=%d fw_ok=%d mcconf_rx=%d crc_ok=%d sig_ok=%d\n"
+        "attempts_fw=%u attempts_mc=%u\n"
+        "nvs_saved_id=%d nvs_saved_lim=%d\n"
+        "fw=%u.%02u hw=%s uuid=%s\n"
+        "rx_len=%u crc_rx=0x%04X crc_calc=0x%04X sig=0x%08X\n"
+        "unknown_cmd=%u unknown_len=%u\n",
+        EBT_BUILD_STR,
+        vesc_bind_status_str(rep->status),
+        (int)rep->can_online, (int)rep->fw_ok, (int)rep->mcconf_rx, (int)rep->crc_ok, (int)rep->sig_ok,
+        (unsigned)rep->attempts_fw, (unsigned)rep->attempts_mc,
+        (int)rep->nvs_saved_id, (int)rep->nvs_saved_lim,
+        u ? (unsigned)u->fw_major : 0u, u ? (unsigned)u->fw_minor : 0u,
+        (u && u->hw_name[0]) ? u->hw_name : "unknown", uuid_hex,
+        (unsigned)rep->rx_len, (unsigned)rep->crc_rx, (unsigned)rep->crc_calc, (unsigned)rep->sig,
+        (unsigned)rep->unknown_cmd, (unsigned)rep->unknown_len);
+    httpd_resp_sendstr_chunk(req, hdr);
+
+    if (mc && mc->valid) {
+        snprintf(hdr, sizeof(hdr),
+            "limits_valid=1 motor_max=%.1fA motor_min=%.1fA abs=%.1fA batt_max=%.1fA batt_min=%.1fA "
+            "erpm_max=%.0f duty_max=%.3f vin=%.1f..%.1fV cut=%.1f..%.1fV fw=%.1fA@%.2f\n",
+            mc->current_max, mc->current_min, mc->abs_current_max, mc->in_current_max, mc->in_current_min,
+            mc->max_erpm, mc->max_duty, mc->min_vin, mc->max_vin, mc->batt_cut_start, mc->batt_cut_end,
+            mc->fw_current_max, mc->fw_duty_start);
+        httpd_resp_sendstr_chunk(req, hdr);
+    }
+
+    const uint8_t *fw_buf = NULL;
+    int fw_len = vesc_id_get_fw_raw(&fw_buf);
+    if (fw_buf && fw_len > 0) {
+        snprintf(hdr, sizeof(hdr), "\n[COMM_FW_VERSION len=%d]\n", fw_len);
+        httpd_resp_sendstr_chunk(req, hdr);
+        vesc_send_hex_chunks(req, fw_buf, fw_len);
+    }
+
+    const uint8_t *mc_buf = NULL;
+    int mc_len = vesc_id_get_mcconf_raw(&mc_buf);
+    if (mc_buf && mc_len > 0) {
+        snprintf(hdr, sizeof(hdr), "\n[COMM_GET_MCCONF len=%d (incl. cmd byte 0x%02X)]\n", mc_len, mc_buf[0]);
+        httpd_resp_sendstr_chunk(req, hdr);
+        vesc_send_hex_chunks(req, mc_buf, mc_len);
+    } else {
+        httpd_resp_sendstr_chunk(req, "\n[COMM_GET_MCCONF: empty — no packet received]\n");
+    }
+}
+
+static esp_err_t api_vesc_dump_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"vesc_diag_report.txt\"");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    vesc_send_dump_text_chunks(req);
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
+static esp_err_t vesc_page_get(httpd_req_t *req)
+{
+    const vesc_bind_report_t *rep = vesc_id_get_report();
+    const vesc_id_t *id = vesc_id_get();
+    const vesc_id_t *st = vesc_id_get_stored();
+    const vesc_mcconf_t *mc = vesc_mcconf_get_live();
+    if (!mc->valid) mc = vesc_mcconf_get();
+
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
+
+    char b[1280];
+    const char *banner_cls = "warn";
+    const char *banner_txt = "Ще не запускався VESC Bind у цій сесії. Натисни кнопку нижче.";
+    const char *hint = "";
+    switch (rep->status) {
+        case VESC_BIND_OK:
+            banner_cls = "ok";
+            banner_txt = "VESC Bind: OK — контролер розпізнано, ліміти розібрано й збережено в NVS.";
+            break;
+        case VESC_BIND_OFFLINE:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: VESC не на зв'язку по CAN (немає heartbeat).";
+            hint = "Перевір: живлення VESC, 500 кбіт/с, CAN_H/CAN_L, термінацію 120 Ом (Lower + VESC), VESC_NODE_ID.";
+            break;
+        case VESC_BIND_NO_FW_RESP:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: VESC шле heartbeat, але не відповів на COMM_FW_VERSION.";
+            hint = "Перевір VESC_OWN_CAN_ID (чи не збігається з ID VESC) і чи ввімкнені CAN status/commands у VESC Tool.";
+            break;
+        case VESC_BIND_MCCONF_TIMEOUT:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: FW отримано, але COMM_GET_MCCONF не прийшов (таймаут).";
+            hint = "Перевір стабільність CAN-шини (перешкоди/швидкість/довжина) і повтори Bind.";
+            break;
+        case VESC_BIND_MCCONF_CRC:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: COMM_GET_MCCONF прийшов, але CRC не зійшовся.";
+            hint = "Можлива втрата кадрів на шині. Нижче збережено останній сирий HEX-дамп пакета.";
+            break;
+        case VESC_BIND_UNKNOWN_SIG:
+            banner_cls = "bad";
+            banner_txt = "УВАГА: пакет mcconf отримано цілим (CRC OK), але сигнатура прошивки VESC НЕВІДОМА.";
+            hint = "Запис COMM_SET_MCCONF / FW заблоковано для безпеки. Скопіюй HEX-дамп нижче й прикріпи до GitHub Issue.";
+            break;
+        case VESC_BIND_MCCONF_TOO_LARGE:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: відповідь COMM_GET_MCCONF більша за буфер прийому (1024 Б).";
+            hint = "Збережено початок пакета для діагностики (сигнатура в перших байтах).";
+            break;
+        case VESC_BIND_NVS_FAIL:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: не вдалося записати дані VESC у NVS.";
+            break;
+        default:
+            break;
+    }
+
+    snprintf(b, sizeof(b),
+        "<h1>Діагностика VESC</h1>"
+        "<div class='%s'><b>%s</b>%s%s%s</div>"
+        "<h2>Стан кроків (статус: %s)</h2><table>"
+        "<tr><td class='k'>1. CAN heartbeat</td><td>%s</td></tr>"
+        "<tr><td class='k'>2. COMM_FW_VERSION</td><td>%s (спроб: %u)</td></tr>"
+        "<tr><td class='k'>3. COMM_GET_MCCONF</td><td>%s (len=%u, спроб: %u)</td></tr>"
+        "<tr><td class='k'>4. CRC16</td><td>%s (rx=0x%04X / calc=0x%04X)</td></tr>"
+        "<tr><td class='k'>5. Signature</td><td>%s (0x%08X)</td></tr>"
+        "<tr><td class='k'>6. NVS</td><td>ID=%s · Ліміти=%s</td></tr>"
+        "</table>",
+        banner_cls, banner_txt, hint[0] ? "<br><small>" : "", hint, hint[0] ? "</small>" : "",
+        vesc_bind_status_str(rep->status),
+        vesc_online() ? "ONLINE" : (rep->can_online ? "був OK" : "OFFLINE"),
+        rep->fw_ok ? "OK" : (id->valid ? "OK (з опитування)" : "—"), (unsigned)rep->attempts_fw,
+        rep->mcconf_rx ? "отримано" : "—", (unsigned)rep->rx_len, (unsigned)rep->attempts_mc,
+        rep->mcconf_rx ? (rep->crc_ok ? "OK" : "MISMATCH") : "—",
+        (unsigned)rep->crc_rx, (unsigned)rep->crc_calc,
+        rep->sig ? (rep->sig_ok ? "відома" : "НЕВІДОМА") : "—", (unsigned)rep->sig,
+        rep->nvs_saved_id ? "OK" : (st->valid ? "стара" : "—"),
+        rep->nvs_saved_lim ? "OK" : (mc->valid ? "старі" : "—"));
+    httpd_resp_sendstr_chunk(req, b);
+
+    const vesc_id_t *u = id->valid ? id : (st->valid ? st : NULL);
+    if (u) {
+        char uuid_hex[40] = {};
+        int p = 0;
+        for (int i = 0; i < 12; i++) {
+            p += snprintf(uuid_hex + p, sizeof(uuid_hex) - p, "%02X%s", u->uuid[i], (i == 11) ? "" : ":");
+        }
+        snprintf(b, sizeof(b),
+            "<h2>Контролер VESC</h2><table>"
+            "<tr><td class='k'>Прошивка (FW)</td><td>%u.%02u</td></tr>"
+            "<tr><td class='k'>Залізо (HW)</td><td>%s</td></tr>"
+            "<tr><td class='k'>UUID</td><td>%s</td></tr></table>",
+            (unsigned)u->fw_major, (unsigned)u->fw_minor,
+            u->hw_name[0] ? u->hw_name : "—", uuid_hex);
+        httpd_resp_sendstr_chunk(req, b);
+    }
+
+    if (mc && mc->valid) {
+        snprintf(b, sizeof(b),
+            "<h2>Зчитані ліміти (sig 0x%08X)</h2><table>"
+            "<tr><td class='k'>Мотор (тяга / гальмо)</td><td>%.1f A / %.1f A (abs %.1f A)</td></tr>"
+            "<tr><td class='k'>Батарея (розряд / рекуп.)</td><td>%.1f A / %.1f A</td></tr>"
+            "<tr><td class='k'>ERPM / Max duty</td><td>%.0f / %.3f</td></tr>"
+            "<tr><td class='k'>Напруга / відсічка</td><td>%.1f–%.1f V (cut %.1f–%.1f V)</td></tr>"
+            "<tr><td class='k'>Field Weakening</td><td>%.1f A @ %.2f duty</td></tr></table>",
+            (unsigned)mc->signature,
+            mc->current_max, mc->current_min, mc->abs_current_max,
+            mc->in_current_max, mc->in_current_min,
+            mc->max_erpm, mc->max_duty,
+            mc->min_vin, mc->max_vin, mc->batt_cut_start, mc->batt_cut_end,
+            mc->fw_current_max, mc->fw_duty_start);
+        httpd_resp_sendstr_chunk(req, b);
+    }
+
+    httpd_resp_sendstr_chunk(req,
+        "<h2>Дії</h2>"
+        "<form method='POST' action='/act'><button class='pri' name='do' value='bind'>Запустити VESC Bind</button></form>"
+        "<button class='sec' type='button' onclick=\"navigator.clipboard.writeText(document.getElementById('vdump').textContent).then(function(){alert('Скопійовано!');});\">Копіювати звіт + HEX</button>"
+        "<a class='btn sec' href='/api/vesc/dump.txt'>Завантажити vesc_diag_report.txt</a>"
+        "<a class='btn sec' href='/'>← Назад на головну</a>"
+        "<h2>Сирий звіт + HEX-дамп</h2>"
+        "<pre id='vdump' style='background:#0b0b0b;border:1px solid #2a2a2a;border-radius:6px;padding:10px;font-size:11px;overflow-x:auto;color:#bfe'>");
+    vesc_send_dump_text_chunks(req);
+    httpd_resp_sendstr_chunk(req, "</pre></body></html>");
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
 static esp_err_t act_post(httpd_req_t *req)
 {
     char body[128];
@@ -563,10 +819,10 @@ static esp_err_t act_post(httpd_req_t *req)
         ESP_LOGI(TAG, "trip скинуто");
         return send_page(req, "Trip скинуто.");
     }
-        if (strcmp(what, "bind") == 0) {
-        vesc_id_bind(); //bind через вебморду
-        ESP_LOGI(TAG, "VESC bind started");
-        return send_page(req, "Bind started.");
+    if (strcmp(what, "bind") == 0) {
+        ESP_LOGI(TAG, "VESC bind started via web portal");
+        vesc_id_bind_sync(5000);
+        return vesc_page_get(req);
     }
     if (strcmp(what, "gpssync") == 0) {
         RtcTime utc = {}; bool fix = false;
@@ -705,9 +961,14 @@ static bool has_csv_ext(const char *n, size_t len)
     return len >= 4 && strcasecmp(n + len - 4, ".csv") == 0;
 }
 
-// Ім'я з ?f= : лише [A-Za-z0-9._-] і обов'язково .csv на кінці. Ані '/', ані '\',
+// Ім'я з ?f= : лише [A-Za-z0-9._-] і обов'язково .csv або .png на кінці. Ані '/', ані '\',
 // ані ".." сюди не проходять — шлях складаємо самі з SD_DIR + перевірене ім'я.
-static bool log_name_ok(const char *n)
+static bool has_png_ext(const char *n, size_t len)
+{
+    return len >= 4 && strcasecmp(n + len - 4, ".png") == 0;
+}
+
+static bool dl_name_ok(const char *n)
 {
     size_t len = strlen(n);
     if (len == 0 || len >= LOG_NAME_MAX) return false;
@@ -716,7 +977,7 @@ static bool log_name_ok(const char *n)
         if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-')) return false;
     }
     if (strstr(n, "..")) return false;
-    return has_csv_ext(n, len);
+    return has_csv_ext(n, len) || has_png_ext(n, len);
 }
 
 // Спадно за хронологією: датовані (YYYYMMDD_* / bb_YYYYMMDD_*) завжди вище за бездатні log_*.csv.
@@ -833,7 +1094,7 @@ static esp_err_t dl_get(httpd_req_t *req)
     char q[96], name[LOG_NAME_MAX];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
         httpd_query_key_value(q, "f", name, sizeof(name)) != ESP_OK ||
-        !log_name_ok(name)) {
+        !dl_name_ok(name)) {
         ESP_LOGW(TAG, "/dl: відхилено ім'я файлу");
         return plain_status(req, "400 Bad Request", "погане ім'я файлу");
     }
@@ -850,7 +1111,7 @@ static esp_err_t dl_get(httpd_req_t *req)
     // cd має жити до кінця відповіді: httpd_resp_set_hdr зберігає ВКАЗІВНИК.
     char cd[LOG_NAME_MAX + 40];
     snprintf(cd, sizeof(cd), "attachment; filename=\"%s\"", name);
-    httpd_resp_set_type(req, "text/csv; charset=utf-8");
+    httpd_resp_set_type(req, has_png_ext(name, strlen(name)) ? "image/png" : "text/csv; charset=utf-8");
     httpd_resp_set_hdr(req, "Content-Disposition", cd);
 
     bool aborted = false;
@@ -912,7 +1173,7 @@ static esp_err_t api_live_get(httpd_req_t *req)
                  rtc_l.year, rtc_l.month, rtc_l.date, rtc_l.hour, rtc_l.min, rtc_l.sec);
     }
 
-    char json[1408];
+    char json[1664];
     snprintf(json, sizeof(json),
         "{\"speed\":%.1f,\"sensor_speed\":%.1f,\"voltage\":%.2f,\"current\":%.2f,\"power\":%.1f,"
         "\"erpm\":%.0f,\"rpm\":%.0f,\"duty\":%.3f,\"temp_fet\":%.1f,\"temp_mot\":%.1f,"
@@ -929,7 +1190,9 @@ static esp_err_t api_live_get(httpd_req_t *req)
         "\"rtc\":{\"ok\":%s,\"utc\":\"%s\",\"local\":\"%s\"},"
         "\"imu\":{\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"gx\":%.1f,\"gy\":%.1f,\"gz\":%.1f},"
         "\"ts_ms\":%llu,"
-        "\"sys\":{\"cpu\":%.1f,\"heap\":%lu,\"heap_min\":%lu,\"heap_int\":%lu,\"sd_mb\":%.1f,"
+        "\"sys\":{\"cpu\":%.1f,\"cpu0\":%.1f,\"cpu1\":%.1f,\"tasks\":%lu,"
+        "\"heap\":%lu,\"heap_min\":%lu,\"heap_int\":%lu,\"heap_int_min\":%lu,"
+        "\"psram\":%lu,\"psram_min\":%lu,\"sd_mb\":%.1f,"
         "\"can_tx_err\":%lu,\"can_rx_err\":%lu,\"can_bus_err\":%lu,\"uptime\":%lu,\"rst\":\"%s\","
         "\"disp_online\":%s,\"disp_up\":%lu,\"disp_rst\":\"%s\",\"disp_bl\":%u}}",
         live.speed_kmh, SpeedSensor::instance().getSpeedKmh(), live.voltage, live.current, live.power,
@@ -951,7 +1214,10 @@ static esp_err_t api_live_get(httpd_req_t *req)
         imu_ok ? imu.ax : 0.0f, imu_ok ? imu.ay : 0.0f, imu_ok ? imu.az : 0.0f,
         imu_ok ? imu.gx : 0.0f, imu_ok ? imu.gy : 0.0f, imu_ok ? imu.gz : 0.0f,
         (unsigned long long)(esp_timer_get_time() / 1000ULL),
-        sys.cpu_pct, (unsigned long)sys.heap_free, (unsigned long)sys.heap_min, (unsigned long)sys.heap_int,
+        sys.cpu_pct, sys.cpu0_pct, sys.cpu1_pct, (unsigned long)sys.task_count,
+        (unsigned long)sys.heap_free, (unsigned long)sys.heap_min,
+        (unsigned long)sys.heap_int, (unsigned long)sys.heap_int_min,
+        (unsigned long)sys.psram_free, (unsigned long)sys.psram_min,
         sys.sd_free_mb,
         (unsigned long)sys.can_tx_err, (unsigned long)sys.can_rx_err, (unsigned long)sys.can_bus_err,
         (unsigned long)sys.uptime_s, ebt_reset_reason_str((uint8_t)esp_reset_reason()),
@@ -1361,15 +1627,21 @@ static esp_err_t api_pas_get(httpd_req_t *req)
         n = PasSensor::instance().getRecentEdges(edges, MAX_JSON_EDGES, &total_seq);
     }
 
-    char buf[384];
+    char buf[448];
+    const char *dir_str = (d.dir == PAS_DIR_FWD) ? "FWD" : (d.dir == PAS_DIR_REV ? "REV" : "IDLE");
     snprintf(buf, sizeof(buf),
-        "{\"gpio\":%u,\"active\":%s,\"pulses\":%lu,\"edges_total\":%lu,\"noise\":%lu,\"glitches\":%lu,"
-        "\"low_us\":%lu,\"high_us\":%lu,\"period_us\":%lu,\"duty_low\":%.1f,\"rpm\":%.1f,\"magnets\":%u,\"edges\":[",
+        "{\"gpio\":%u,\"active\":%s,\"dir\":%d,\"dir_str\":\"%s\",\"fwd_streak\":%u,"
+        "\"dir_en\":%s,\"dir_invert\":%s,\"fwd_thr\":%.1f,\"rev_thr\":%.1f,\"confirm\":%u,"
+        "\"pulses\":%lu,\"edges_total\":%lu,\"noise\":%lu,\"glitches\":%lu,"
+        "\"low_us\":%lu,\"high_us\":%lu,\"period_us\":%lu,\"duty_low\":%.1f,\"duty_high\":%.1f,\"rpm\":%.1f,\"magnets\":%u,\"edges\":[",
         (unsigned)d.gpio_level, d.active ? "true" : "false",
+        (int)d.dir, dir_str, (unsigned)d.fwd_streak,
+        d.dir_en ? "true" : "false", d.dir_invert ? "true" : "false",
+        d.fwd_thr_pct, d.rev_thr_pct, (unsigned)d.confirm_pulses,
         (unsigned long)d.pulses, (unsigned long)total_seq,
         (unsigned long)d.noise, (unsigned long)d.glitches,
         (unsigned long)d.last_low_us, (unsigned long)d.last_high_us, (unsigned long)d.last_period_us,
-        d.duty_low_pct, d.cadence_rpm, (unsigned)d.magnets);
+        d.duty_low_pct, d.duty_high_pct, d.cadence_rpm, (unsigned)d.magnets);
     httpd_resp_sendstr_chunk(req, buf);
 
     for (size_t i = 0; i < n; i++) {
@@ -1434,10 +1706,12 @@ static esp_err_t pas_page_get(httpd_req_t *req)
         "<button class='btn' id='pb' onclick='tog()'>Пауза</button> "
         "<a class='btn pri' href='/api/pas.csv'>Завантажити CSV</a></p>"
         "<canvas id='cv' width='640' height='160' style='width:100%;max-width:640px;height:160px;background:#0b1220;border:1px solid #334155;border-radius:8px'></canvas>"
+        "<div id='dirb' style='padding:14px;border-radius:8px;margin:10px 0;font-size:20px;font-weight:700;text-align:center;background:#1e293b;color:#94a3b8'>IDLE (стоїть)</div>"
         "<table id='st'><tr><td class='k'>Стан</td><td id='v_st'>...</td></tr>"
+        "<tr><td class='k'>Напрям / Поріг</td><td id='v_dir'>-</td></tr>"
         "<tr><td class='k'>Фронти / Імпульси</td><td id='v_cnt'>0 / 0</td></tr>"
         "<tr><td class='k'>T_low / T_high</td><td id='v_lh'>-</td></tr>"
-        "<tr><td class='k'>Період / Duty LOW</td><td id='v_dp'>-</td></tr>"
+        "<tr><td class='k'>Період / Duty_H / Duty_L</td><td id='v_dp'>-</td></tr>"
         "<tr><td class='k'>Каденс / Брязкіт (&lt;200мкс)</td><td id='v_rg'>-</td></tr></table>"
         "<h2>Останні цикли (LOW + HIGH)</h2>"
         "<pre id='tbl' style='background:#0b1220;padding:8px;border-radius:8px;overflow:auto;font-size:12px;color:#cbd5e1'>Крутни педалі вперед або назад...</pre>"
@@ -1468,16 +1742,21 @@ static esp_err_t pas_page_get(httpd_req_t *req)
         " if(!run)return;"
         " fetch('/api/pas').then(r=>r.json()).then(d=>{"
         "  document.getElementById('v_st').textContent='GPIO13='+d.gpio+(d.active?' (PEDALING)':' (idle)');"
+        "  const db=document.getElementById('dirb');"
+        "  if(d.dir===1){db.textContent='ВПЕРЕД (FWD)  •  Duty_H '+d.duty_high.toFixed(1)+'%';db.style.background='#14532d';db.style.color='#86efac';}"
+        "  else if(d.dir===-1){db.textContent='НАЗАД (REV)  •  Duty_H '+d.duty_high.toFixed(1)+'%';db.style.background='#7c2d12';db.style.color='#fdba74';}"
+        "  else{db.textContent='IDLE (стоїть)';db.style.background='#1e293b';db.style.color='#94a3b8';}"
+        "  document.getElementById('v_dir').textContent=d.dir_str+' | en='+(d.dir_en?'ON':'OFF')+' | FWD>='+d.fwd_thr.toFixed(1)+'% REV<='+d.rev_thr.toFixed(1)+'% (x'+d.confirm+')';"
         "  document.getElementById('v_cnt').textContent=d.edges_total+' фронтів / '+d.pulses+' імп. (noise='+d.noise+')';"
         "  document.getElementById('v_lh').textContent=(d.low_us/1000).toFixed(2)+' мс / '+(d.high_us/1000).toFixed(2)+' мс';"
-        "  document.getElementById('v_dp').textContent=(d.period_us/1000).toFixed(2)+' мс | Duty LOW = '+d.duty_low.toFixed(1)+'%';"
+        "  document.getElementById('v_dp').textContent=(d.period_us/1000).toFixed(2)+' мс | H='+d.duty_high.toFixed(1)+'% / L='+d.duty_low.toFixed(1)+'%';"
         "  document.getElementById('v_rg').textContent=d.rpm.toFixed(1)+' RPM ('+d.magnets+' mag) | glitches='+d.glitches;"
         "  draw(d.edges,d.gpio);"
         "  let rows=[],low=null;"
         "  for(const [dt,lvl] of d.edges){"
         "   if(lvl===1){low=dt;}else if(low!==null){"
-        "    let p=low+dt,du=p?(100*low/p):0;"
-        "    rows.push('LOW='+(low/1000).toFixed(2).padStart(6)+'ms  HIGH='+(dt/1000).toFixed(2).padStart(6)+'ms  T='+(p/1000).toFixed(2).padStart(6)+'ms  dutyL='+du.toFixed(1).padStart(5)+'%');"
+        "    let p=low+dt,dh=p?(100*dt/p):0,dl=p?(100*low/p):0;"
+        "    rows.push('LOW='+(low/1000).toFixed(2).padStart(6)+'ms  HIGH='+(dt/1000).toFixed(2).padStart(6)+'ms  T='+(p/1000).toFixed(2).padStart(6)+'ms  dutyH='+dh.toFixed(1).padStart(5)+'%  dutyL='+dl.toFixed(1).padStart(5)+'%');"
         "    low=null;"
         "   }"
         "  }"
@@ -1491,6 +1770,238 @@ static esp_err_t pas_page_get(httpd_req_t *req)
     return ESP_OK;
 }
 
+// ── Системні ресурси (CPU по ядрах, RAM/PSRAM, таблиця задач) ────────────────
+static esp_err_t api_sys_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
+
+    char *buf = (char *)malloc(4096);
+    if (!buf) {
+        return plain_status(req, "500 Internal Server Error", "{\"err\":\"OOM\"}");
+    }
+    sys_metrics_format_top_json(buf, 4096);
+    esp_err_t ret = httpd_resp_sendstr(req, buf);
+    free(buf);
+    return ret;
+}
+
+// ── Скріншот дисплея по CAN -> PNG (PSRAM + ROM miniz) ───────────────────────
+static esp_err_t api_snap_png_get(httpd_req_t *req)
+{
+    bool wake_ss = true;
+    char q[64], v[16];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+        httpd_query_key_value(q, "wake", v, sizeof(v)) == ESP_OK && v[0] == '0') {
+        wake_ss = false;
+    }
+
+    uint8_t *png = NULL;
+    size_t png_len = 0;
+    DispSnapStats st = {};
+    char err[96] = {};
+
+    if (!disp_snap_capture_png(&png, &png_len, wake_ss, &st, err, sizeof(err))) {
+        bool moving = (strstr(err, "moving") != NULL || strstr(err, "Throttle") != NULL);
+        return plain_status(req, moving ? "409 Conflict" : "503 Service Unavailable", err);
+    }
+
+    char h_ms[24], h_rle[24], h_blk[24];
+    snprintf(h_ms,  sizeof(h_ms),  "%lu", (unsigned long)st.total_ms);
+    snprintf(h_rle, sizeof(h_rle), "%lu", (unsigned long)st.rle_bytes);
+    snprintf(h_blk, sizeof(h_blk), "%u",  (unsigned)st.blocks);
+
+    httpd_resp_set_type(req, "image/png");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
+    httpd_resp_set_hdr(req, "X-Snap-Time-Ms", h_ms);
+    httpd_resp_set_hdr(req, "X-Snap-RLE-Bytes", h_rle);
+    httpd_resp_set_hdr(req, "X-Snap-Blocks", h_blk);
+
+    esp_err_t ret = httpd_resp_send(req, (const char *)png, (ssize_t)png_len);
+    disp_snap_free_png(png);
+    return ret;
+}
+
+static esp_err_t api_snap_sd_post(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+    char fname[48] = {};
+    DispSnapStats st = {};
+    char err[96] = {};
+    if (!disp_snap_save_sd(fname, sizeof(fname), true, &st, err, sizeof(err))) {
+        char resp[160];
+        snprintf(resp, sizeof(resp), "{\"ok\":false,\"err\":\"%s\"}", err);
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_sendstr(req, resp);
+    }
+    char resp[192];
+    snprintf(resp, sizeof(resp),
+             "{\"ok\":true,\"file\":\"%s\",\"bytes\":%lu,\"rle\":%lu,\"ms\":%lu}",
+             fname, (unsigned long)st.png_bytes, (unsigned long)st.rle_bytes, (unsigned long)st.total_ms);
+    return httpd_resp_sendstr(req, resp);
+}
+
+static esp_err_t api_disp_btn_post(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+    char body[64] = {};
+    int r = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (r > 0) body[r] = '\0';
+
+    int id  = form_int(body, "id", -1);
+    int lng = form_int(body, "long", 0);
+    if (id < 0 || id > 3) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"err\":\"invalid btn id (0..3)\"}");
+    }
+
+    char err[96] = {};
+    if (!disp_snap_send_btn((uint8_t)id, lng ? EBT_BTN_LONG : EBT_BTN_SHORT, err, sizeof(err))) {
+        char resp[160];
+        snprintf(resp, sizeof(resp), "{\"ok\":false,\"err\":\"%s\"}", err);
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, resp);
+    }
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t api_disp_cmd_post(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+    char body[128] = {};
+    int r = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (r > 0) body[r] = '\0';
+
+    char cmd[72] = {};
+    if (!form_get(body, "cmd", cmd, sizeof(cmd)) || !cmd[0]) {
+        // Якщо прийшов сирий текст без 'cmd='
+        strlcpy(cmd, body, sizeof(cmd));
+    }
+
+    char err[96] = {};
+    if (!disp_snap_send_cmd(cmd, err, sizeof(err))) {
+        char resp[160];
+        snprintf(resp, sizeof(resp), "{\"ok\":false,\"err\":\"%s\"}", err);
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, resp);
+    }
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t screen_page_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
+    httpd_resp_sendstr_chunk(req,
+        "<style>"
+        ".sc-wrap{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}"
+        ".sc-box{background:#0b0e14;border:2px solid #2b3545;border-radius:14px;padding:8px;text-align:center}"
+        "#snap{display:block;width:215px;height:400px;background:#000;border-radius:8px;image-rendering:pixelated;object-fit:contain}"
+        ".sc-ctrl{flex:1;min-width:220px}"
+        ".bgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0}"
+        ".bgrid button,.pgrid button{margin:0;padding:8px 6px;font-size:13px}"
+        ".pgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin:6px 0}"
+        ".meta{font-size:12px;color:#9aa7bd;margin:6px 0;font-family:monospace}"
+        "</style>"
+        "<h1>Екран дисплея (CAN -> PNG)</h1>"
+        "<div class='sc-wrap'>"
+        "<div class='sc-box'>"
+        "<img id='snap' alt='Display screenshot'>"
+        "<div id='st' class='meta'>Готово</div>"
+        "</div>"
+        "<div class='sc-ctrl'>"
+        "<button class='pri' onclick='grab()'>📸 Зняти скріншот</button>"
+        "<button onclick='dlPng()'>💾 Завантажити PNG</button>"
+        "<button onclick='saveSd()'>💿 Зберегти на SD</button>"
+        "<button id='autoBtn' onclick='toggleAuto()'>🔄 Авто (3с): OFF</button>"
+        "<h2>Віртуальні кнопки</h2>"
+        "<div class='bgrid'>"
+        "<button onclick='btn(2,0)'>➖</button>"
+        "<button class='pri' onclick='btn(0,0)'>MODE</button>"
+        "<button onclick='btn(1,0)'>➕</button>"
+        "<button onclick='btn(2,1)'>Hold ➖</button>"
+        "<button onclick='btn(0,1)'>Hold MODE</button>"
+        "<button onclick='btn(1,1)'>Hold ➕</button>"
+        "</div>"
+        "<h2>Швидкий Mock / Екрани</h2>"
+        "<div class='pgrid'>"
+        "<button onclick='rcmd(\"mock scr 0\")'>Dashboard</button>"
+        "<button onclick='rcmd(\"mock scr 1\")'>STATS</button>"
+        "<button onclick='rcmd(\"mock scr 2\")'>Settings</button>"
+        "<button onclick='rcmd(\"mock scr 5\")'>Calib ADC</button>"
+        "<button onclick='rcmd(\"mock spd 32.4\")'>Mock 32 km/h</button>"
+        "<button onclick='rcmd(\"mock btpin 482915\")'>Mock BT PIN</button>"
+        "<button onclick='rcmd(\"mock btpin 0\")'>Clear PIN</button>"
+        "<button onclick='rcmd(\"mock off\")'>Mock OFF</button>"
+        "</div>"
+        "<div style='display:flex;gap:6px;margin-top:8px'>"
+        "<input id='cmdIn' type='text' placeholder='mock spd 28.5' style='flex:1'>"
+        "<button style='width:auto;margin:0' onclick='sendCustom()'>Send</button>"
+        "</div>"
+        "<div id='sysBar' class='meta'>CPU: -- | RAM: --</div>"
+        "<a class='btn' href='/api/sys'>JSON ресурсів (/api/sys)</a>"
+        "<a class='btn' href='/'>Назад</a>"
+        "</div></div>"
+        "<script>"
+        "let busy=false,autoId=null,lastBlob=null;"
+        "const img=document.getElementById('snap'),st=document.getElementById('st');"
+        "async function grab(){"
+        " if(busy)return;busy=true;st.textContent='Захоплення по CAN...';"
+        " try{"
+        "  const r=await fetch('/api/snap.png?t='+Date.now());"
+        "  if(!r.ok){st.textContent='Помилка: '+await r.text();return;}"
+        "  const b=await r.blob();lastBlob=b;"
+        "  if(img.dataset.url)URL.revokeObjectURL(img.dataset.url);"
+        "  const u=URL.createObjectURL(b);img.dataset.url=u;img.src=u;"
+        "  st.textContent=(b.size/1024).toFixed(1)+' KB PNG · '+(r.headers.get('X-Snap-Time-Ms')||'?')+' ms · RLE '+(r.headers.get('X-Snap-RLE-Bytes')||'?')+' B';"
+        " }catch(e){st.textContent='Помилка мережі';}"
+        " finally{busy=false;pollSys();}"
+        "}"
+        "function dlPng(){"
+        " if(!lastBlob){grab();return;}"
+        " const a=document.createElement('a');a.href=img.src;a.download='ebiketerm_screen_'+Date.now()+'.png';a.click();"
+        "}"
+        "async function saveSd(){"
+        " st.textContent='Збереження на SD...';"
+        " const r=await fetch('/api/snap/sd',{method:'POST'});const j=await r.json();"
+        " st.textContent=j.ok?('SD OK: '+j.file+' ('+j.bytes+' B, '+j.ms+' ms)'):('SD ERR: '+j.err);"
+        "}"
+        "async function btn(id,lng){"
+        " const r=await fetch('/api/disp/btn',{method:'POST',body:'id='+id+'&long='+lng});"
+        " const j=await r.json();if(!j.ok){st.textContent='BTN ERR: '+j.err;return;}"
+        " setTimeout(grab,280);"
+        "}"
+        "async function rcmd(c){"
+        " const r=await fetch('/api/disp/cmd',{method:'POST',body:'cmd='+encodeURIComponent(c)});"
+        " const j=await r.json();if(!j.ok){st.textContent='CMD ERR: '+j.err;return;}"
+        " setTimeout(grab,280);"
+        "}"
+        "function sendCustom(){const v=document.getElementById('cmdIn').value.trim();if(v)rcmd(v);}"
+        "function toggleAuto(){"
+        " const b=document.getElementById('autoBtn');"
+        " if(autoId){clearInterval(autoId);autoId=null;b.textContent='🔄 Авто (3с): OFF';}"
+        " else{autoId=setInterval(grab,3000);b.textContent='🔄 Авто (3с): ON';grab();}"
+        "}"
+        "async function pollSys(){"
+        " try{const r=await fetch('/api/sys');const j=await r.json();"
+        " document.getElementById('sysBar').textContent='CPU '+j.cpu_pct.toFixed(1)+'% (C0 '+j.cpu0_pct.toFixed(1)+'% / C1 '+j.cpu1_pct.toFixed(1)+'%) · Int '+(j.heap_int/1024).toFixed(0)+' KB · PSRAM '+(j.psram_free/1024).toFixed(0)+' KB · Tasks '+j.task_count;"
+        " }catch(e){}"
+        "}"
+        "grab();"
+        "</script></body></html>");
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
 static void httpd_up(void)
 {
     if (s_httpd) return;
@@ -1498,10 +2009,10 @@ static void httpd_up(void)
     cfg.core_id           = 0;      // HTTP — на CORE 0, подалі від тяги (CORE 1)
     cfg.lru_purge_enable  = true;
     cfg.max_open_sockets  = 7;      // узгоджено з LWIP_MAX_SOCKETS (16)
-    cfg.stack_size        = 8192;   // сторінка збирається на стеку (таблиця режимів)
+    cfg.stack_size        = 10240;  // сторінка збирається на стеку (з запасом проти низів 768 Б)
     cfg.recv_wait_timeout = 10;     // 10 сек (достатньо для запитів і не зависає сокет)
     cfg.send_wait_timeout = 10;
-    cfg.max_uri_handlers  = 24;     // з запасом під проби, live telemetry та OTA
+    cfg.max_uri_handlers  = 32;     // з запасом під проби, live telemetry, OTA, /screen та /api/sys
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start не вдався");
         s_httpd = NULL;
@@ -1518,11 +2029,20 @@ static void httpd_up(void)
     httpd_uri_t u_api_pas  = { .uri = "/api/pas",       .method = HTTP_GET,  .handler = api_pas_get,        .user_ctx = NULL };
     httpd_uri_t u_pas_csv  = { .uri = "/api/pas.csv",   .method = HTTP_GET,  .handler = api_pas_csv_get,    .user_ctx = NULL };
     httpd_uri_t u_pas_clr  = { .uri = "/api/pas/clear", .method = HTTP_POST, .handler = api_pas_clear_post, .user_ctx = NULL };
+    httpd_uri_t u_vesc     = { .uri = "/vesc",          .method = HTTP_GET,  .handler = vesc_page_get,      .user_ctx = NULL };
+    httpd_uri_t u_vesc_dmp = { .uri = "/api/vesc/dump.txt", .method = HTTP_GET, .handler = api_vesc_dump_get, .user_ctx = NULL };
 
     httpd_uri_t u_ota        = { .uri = "/ota",         .method = HTTP_GET,  .handler = ota_get,         .user_ctx = NULL };
     httpd_uri_t u_ota_low    = { .uri = "/ota/lower",   .method = HTTP_POST, .handler = ota_lower_post,   .user_ctx = NULL };
     httpd_uri_t u_ota_disp   = { .uri = "/ota/display", .method = HTTP_POST, .handler = ota_display_post, .user_ctx = NULL };
     httpd_uri_t u_ota_status = { .uri = "/ota/status",  .method = HTTP_GET,  .handler = ota_status_get,  .user_ctx = NULL };
+
+    httpd_uri_t u_api_sys    = { .uri = "/api/sys",      .method = HTTP_GET,  .handler = api_sys_get,       .user_ctx = NULL };
+    httpd_uri_t u_screen     = { .uri = "/screen",       .method = HTTP_GET,  .handler = screen_page_get,   .user_ctx = NULL };
+    httpd_uri_t u_snap_png   = { .uri = "/api/snap.png", .method = HTTP_GET,  .handler = api_snap_png_get,  .user_ctx = NULL };
+    httpd_uri_t u_snap_sd    = { .uri = "/api/snap/sd",  .method = HTTP_POST, .handler = api_snap_sd_post,  .user_ctx = NULL };
+    httpd_uri_t u_disp_btn   = { .uri = "/api/disp/btn", .method = HTTP_POST, .handler = api_disp_btn_post, .user_ctx = NULL };
+    httpd_uri_t u_disp_cmd   = { .uri = "/api/disp/cmd", .method = HTTP_POST, .handler = api_disp_cmd_post, .user_ctx = NULL };
 
     // Captive-portal проби телефонів та favicon (щоб не висіли сокети й не було помилок)
     httpd_uri_t u_fav   = { .uri = "/favicon.ico",          .method = HTTP_GET, .handler = favicon_get,        .user_ctx = NULL };
@@ -1541,11 +2061,20 @@ static void httpd_up(void)
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_api_pas));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_pas_csv));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_pas_clr));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_vesc));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_vesc_dmp));
 
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_ota));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_ota_low));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_ota_disp));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_ota_status));
+
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_api_sys));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_screen));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_snap_png));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_snap_sd));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_disp_btn));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_disp_cmd));
 
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_fav));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_c204));
@@ -1655,7 +2184,7 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
     static char out[768];
     if (strcmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
         telnet_send_str(fd,
-            "Commands: status | rtc [get|set YYYY-MM-DD HH:MM:SS|sync] | gps | env | pas [scope|stop|clear|dump] | log on | log off | reboot | quit\r\n"
+            "Commands: status | top | snap [sd] | disp <cmd|btn +|-|m|lm> | rtc [get|set YYYY-MM-DD HH:MM:SS|sync] | gps | env | pas [scope|stop|clear|dump] | log on | log off | reboot | quit\r\n"
             "Tip: press Ctrl+C anytime to interrupt live streams (log on / pas scope).\r\n");
     } else if (strcmp(cmd, "rtc") == 0 || strcmp(cmd, "rtc get") == 0) {
         static const char *DOW_EN[] = { "?", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
@@ -1751,7 +2280,8 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
             "FET=%.1f C | Mot=%.1f C | VESC=%s | Disp=%s (up=%lus, rst=%s, bl=%u%%)\r\n"
             "ENV: %s (%.1f C, %.1f hPa, %.0f%%) | Lux: %.1f lx\r\n"
             "GPS: rx=%lu B, sent=%lu, sats=%u, fix=%s | BT_BTN=%s\r\n"
-            "SD: %s (%.1f MB) | Heap: %lu B | CAN err: tx=%lu rx=%lu bus=%lu\r\n",
+            "CPU: %.1f%% (C0:%.1f%% C1:%.1f%%, %lu tasks) | Int: %lu KB (min %lu) | PSRAM: %lu KB\r\n"
+            "SD: %s (%.1f MB) | CAN err: tx=%lu rx=%lu bus=%lu\r\n",
             EBT_BUILD_STR, ebt_edition_tag(), (unsigned long)sys.uptime_s, ebt_reset_reason_str((uint8_t)esp_reset_reason()),
             s_sta_ip[0], s_sta_ip[1], s_sta_ip[2], s_sta_ip[3],
             rtc_s,
@@ -1764,8 +2294,66 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
             (unsigned long)gd.rx_bytes, (unsigned long)gd.sentences, (unsigned)gd.sats,
             gd.has_fix ? "YES" : "NO",
             gpio_get_level(PIN_LOWER_BT_EN) == 0 ? "PRESSED(0)" : "IDLE(1)",
-            sd_mounted() ? "MOUNTED" : "none", sys.sd_free_mb, (unsigned long)sys.heap_free,
+            sys.cpu_pct, sys.cpu0_pct, sys.cpu1_pct, (unsigned long)sys.task_count,
+            (unsigned long)(sys.heap_int / 1024), (unsigned long)(sys.heap_int_min / 1024),
+            (unsigned long)(sys.psram_free / 1024),
+            sd_mounted() ? "MOUNTED" : "none", sys.sd_free_mb,
             (unsigned long)sys.can_tx_err, (unsigned long)sys.can_rx_err, (unsigned long)sys.can_bus_err);
+        telnet_send_str(fd, out);
+    } else if (strcmp(cmd, "top") == 0) {
+        char *tbuf = (char *)malloc(3072);
+        if (tbuf) {
+            sys_metrics_format_top_text(tbuf, 3072);
+            telnet_send_str(fd, tbuf);
+            free(tbuf);
+        } else {
+            telnet_send_str(fd, "OOM\r\n");
+        }
+    } else if (strcmp(cmd, "snap") == 0 || strcmp(cmd, "snap sd") == 0) {
+        DispSnapStats st = {};
+        char err[96] = {};
+        if (strcmp(cmd, "snap sd") == 0) {
+            char fname[48] = {};
+            if (disp_snap_save_sd(fname, sizeof(fname), true, &st, err, sizeof(err))) {
+                snprintf(out, sizeof(out), "SNAP SD OK: /sdcard/%s (%lu B PNG, RLE %lu B, %u blks, %lu ms)\r\n",
+                         fname, (unsigned long)st.png_bytes, (unsigned long)st.rle_bytes,
+                         (unsigned)st.blocks, (unsigned long)st.total_ms);
+            } else {
+                snprintf(out, sizeof(out), "SNAP SD ERR: %s\r\n", err);
+            }
+        } else {
+            uint8_t *png = NULL;
+            size_t png_len = 0;
+            if (disp_snap_capture_png(&png, &png_len, true, &st, err, sizeof(err))) {
+                disp_snap_free_png(png);
+                snprintf(out, sizeof(out), "SNAP OK: %ux%u PNG %lu B (RLE %lu B, %u blks, %u retries, CAN %lu + PNG %lu = %lu ms)\r\n"
+                         "Hint: GET http://%u.%u.%u.%u/api/snap.png or 'snap sd'\r\n",
+                         (unsigned)st.width, (unsigned)st.height, (unsigned long)st.png_bytes,
+                         (unsigned long)st.rle_bytes, (unsigned)st.blocks, (unsigned)st.retries,
+                         (unsigned long)st.can_ms, (unsigned long)st.png_ms, (unsigned long)st.total_ms,
+                         s_sta_ip[0], s_sta_ip[1], s_sta_ip[2], s_sta_ip[3]);
+            } else {
+                snprintf(out, sizeof(out), "SNAP ERR: %s\r\n", err);
+            }
+        }
+        telnet_send_str(fd, out);
+    } else if (strncmp(cmd, "disp ", 5) == 0) {
+        const char *arg = cmd + 5;
+        char err[96] = {};
+        bool ok = false;
+        if (strncmp(arg, "btn ", 4) == 0) {
+            const char *b = arg + 4;
+            if (strcmp(b, "+") == 0)       ok = disp_snap_send_btn(EBT_BTN_PLUS,  EBT_BTN_SHORT, err, sizeof(err));
+            else if (strcmp(b, "-") == 0)  ok = disp_snap_send_btn(EBT_BTN_MINUS, EBT_BTN_SHORT, err, sizeof(err));
+            else if (strcmp(b, "m") == 0)  ok = disp_snap_send_btn(EBT_BTN_MODE,  EBT_BTN_SHORT, err, sizeof(err));
+            else if (strcmp(b, "lm") == 0) ok = disp_snap_send_btn(EBT_BTN_MODE,  EBT_BTN_LONG,  err, sizeof(err));
+            else if (strcmp(b, "l+") == 0) ok = disp_snap_send_btn(EBT_BTN_PLUS,  EBT_BTN_LONG,  err, sizeof(err));
+            else if (strcmp(b, "l-") == 0) ok = disp_snap_send_btn(EBT_BTN_MINUS, EBT_BTN_LONG,  err, sizeof(err));
+            else snprintf(err, sizeof(err), "usage: disp btn <+|-|m|lm|l+|l->");
+        } else {
+            ok = disp_snap_send_cmd(arg, err, sizeof(err));
+        }
+        snprintf(out, sizeof(out), ok ? "DISP OK: '%s'\r\n" : "DISP ERR: %s\r\n", ok ? arg : err);
         telnet_send_str(fd, out);
     } else if (strcmp(cmd, "env") == 0) {
         float tl = 0, pl = 0, hl = 0, td = 0, pd = 0, hd = 0;
@@ -1839,7 +2427,7 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
         vTaskDelay(pdMS_TO_TICKS(200));
         esp_restart();
     } else if (cmd[0] != '\0') {
-        telnet_send_str(fd, "Unknown cmd. Try: help | status | rtc | gps | env | pas [scope|stop|clear|dump] | log on | log off | reboot | quit\r\n");
+        telnet_send_str(fd, "Unknown cmd. Try: help | status | top | snap [sd] | disp <cmd> | rtc | gps | env | pas | log on/off | reboot | quit\r\n");
     }
 }
 
@@ -1882,7 +2470,7 @@ static void telnet_task(void *arg)
 
         telnet_send_str(cli,
             "\r\n=== ebiketerm Lower Wi-Fi Debug (port 23) ===\r\n"
-            "Commands: status | rtc [get|set|sync] | gps | env | pas [scope|stop|clear|dump] | log on | log off | reboot | quit\r\n"
+            "Commands: status | top | snap [sd] | disp <cmd> | rtc [get|set|sync] | gps | env | pas | log on/off | reboot | quit\r\n"
             "Press Ctrl+C anytime to stop live streams.\r\n> ");
 
         static char line[128];

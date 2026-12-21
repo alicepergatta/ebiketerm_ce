@@ -18,6 +18,7 @@
 #include "pas_sensor.h"
 #include "portal.h"
 #include "gps.h"
+#include "sd_storage.h"
 
 static esp_err_t send_std(uint16_t id, const uint8_t d[8])
 {
@@ -109,7 +110,10 @@ static void tx_task(void *arg)
                     | (wifi_sta_active() ? EBT_LINK_WIFI_STA_ON : 0)
                     | (wifi_sta_has_ip() ? EBT_LINK_WIFI_STA_IP : 0)
                     | (gpio_get_level(PIN_LOWER_BT_EN) == 0 ? EBT_LINK_BT_BTN : 0)
-                    | (wifi_sta_keep_enabled() ? EBT_LINK_WIFI_STA_KEEP : 0);
+                    | (wifi_sta_keep_enabled() ? EBT_LINK_WIFI_STA_KEEP : 0)
+                    | (can_get_vesc_bt() ? EBT_LINK_VESC_BT_ON : 0);
+            in.bb_active = sd_bb_is_active() ? 1 : 0;
+            in.bb_rem_s  = sd_bb_remaining_s();
             ebt_dash_indic_pack(buf, &in);
             send_std(EBT_ID_DASH_INDIC, buf);
 

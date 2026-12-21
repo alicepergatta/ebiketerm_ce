@@ -28,6 +28,7 @@
 #include "rtc_ds3231.h"
 #include "build_info.h"
 #include "sys_metrics.h"
+#include "disp_snap.h"
 #include "ebt_enums.h"
 #include "ebt_edition.h"
 #include "driver/rtc_io.h"
@@ -183,9 +184,11 @@ static int cmd_status(int argc, char **argv)
 
     // Пам'ять, навантаження та SD
     SysMetrics sys = sys_metrics_get();
-    printf("\033[1m[SYS]  \033[0m CPU: %.1f%% | Heap: %lu B (internal: %lu B, min: %lu B)\n",
-           sys.cpu_pct, (unsigned long)sys.heap_free, (unsigned long)sys.heap_int, (unsigned long)sys.heap_min);
-    printf("        SD: %s (free: %.1f MB) | CAN: tx_err=%lu rx_err=%lu bus_err=%lu missed=%lu\n",
+    printf("\033[1m[SYS]  \033[0m CPU: %.1f%% (C0: %.1f%% / C1: %.1f%%, %lu tasks) | Int: %lu B (min: %lu B) | PSRAM: %lu B\n",
+           sys.cpu_pct, sys.cpu0_pct, sys.cpu1_pct, (unsigned long)sys.task_count,
+           (unsigned long)sys.heap_int, (unsigned long)sys.heap_int_min, (unsigned long)sys.psram_free);
+    printf("        Heap: %lu B (min: %lu B) | SD: %s (free: %.1f MB) | CAN: tx=%lu rx=%lu bus=%lu missed=%lu\n",
+           (unsigned long)sys.heap_free, (unsigned long)sys.heap_min,
            sd_mounted() ? "MOUNTED" : "none",
            sys.sd_free_mb,
            (unsigned long)sys.can_tx_err, (unsigned long)sys.can_rx_err, (unsigned long)sys.can_bus_err, (unsigned long)sys.can_rx_missed);
@@ -1077,6 +1080,99 @@ static void register_commands(void)
                 printf("  GPIO 4 (Brake,    ADC1_CH3): raw = %4d (%.1f%%)\n", brk, brk * 100.0f / 4095.0f);
                 fflush(stdout);
                 return 0;
+            },
+            .argtable = NULL,
+            .func_w_context = NULL,
+            .context = NULL,
+        },
+        {
+            .command = "top",
+            .help = "Детальний звіт CPU (Core0/Core1), RAM/PSRAM та список задач FreeRTOS",
+            .hint = NULL,
+            .func = [](int argc, char **argv) -> int {
+                (void)argc; (void)argv;
+                char *buf = (char *)malloc(3072);
+                if (!buf) { printf("OOM\n"); return 1; }
+                sys_metrics_format_top_text(buf, 3072);
+                fputs(buf, stdout);
+                free(buf);
+                fflush(stdout);
+                return 0;
+            },
+            .argtable = NULL,
+            .func_w_context = NULL,
+            .context = NULL,
+        },
+        {
+            .command = "snap",
+            .help = "Зняти скріншот дисплея по CAN (-> PNG): snap [sd]",
+            .hint = "[sd]",
+            .func = [](int argc, char **argv) -> int {
+                DispSnapStats st = {};
+                char err[96] = {};
+                if (argc >= 2 && strcmp(argv[1], "sd") == 0) {
+                    char fname[48] = {};
+                    if (disp_snap_save_sd(fname, sizeof(fname), true, &st, err, sizeof(err))) {
+                        printf("SNAP SD OK: /sdcard/%s (%lu B PNG, RLE %lu B, %u blks, %lu ms)\n",
+                               fname, (unsigned long)st.png_bytes, (unsigned long)st.rle_bytes,
+                               (unsigned)st.blocks, (unsigned long)st.total_ms);
+                        fflush(stdout);
+                        return 0;
+                    }
+                    printf("SNAP SD ERR: %s\n", err);
+                    fflush(stdout);
+                    return 1;
+                }
+                uint8_t *png = NULL;
+                size_t png_len = 0;
+                if (disp_snap_capture_png(&png, &png_len, true, &st, err, sizeof(err))) {
+                    disp_snap_free_png(png);
+                    printf("SNAP OK: %ux%u PNG %lu B (RLE %lu B, %u blks, %u retries, CAN %lu + PNG %lu = %lu ms)\n",
+                           (unsigned)st.width, (unsigned)st.height, (unsigned long)st.png_bytes,
+                           (unsigned long)st.rle_bytes, (unsigned)st.blocks, (unsigned)st.retries,
+                           (unsigned long)st.can_ms, (unsigned long)st.png_ms, (unsigned long)st.total_ms);
+                    fflush(stdout);
+                    return 0;
+                }
+                printf("SNAP ERR: %s\n", err);
+                fflush(stdout);
+                return 1;
+            },
+            .argtable = NULL,
+            .func_w_context = NULL,
+            .context = NULL,
+        },
+        {
+            .command = "disp",
+            .help = "Дистанційне керування дисплеєм по CAN: disp btn <+|-|m|lm> | disp mock ...",
+            .hint = "<btn|mock> ...",
+            .func = [](int argc, char **argv) -> int {
+                if (argc < 2) {
+                    printf("Usage: disp btn <+|-|m|lm|l+|l->  OR  disp mock <args...>\n");
+                    return 1;
+                }
+                char err[96] = {};
+                bool ok = false;
+                if (strcmp(argv[1], "btn") == 0 && argc >= 3) {
+                    const char *b = argv[2];
+                    if (strcmp(b, "+") == 0)       ok = disp_snap_send_btn(EBT_BTN_PLUS,  EBT_BTN_SHORT, err, sizeof(err));
+                    else if (strcmp(b, "-") == 0)  ok = disp_snap_send_btn(EBT_BTN_MINUS, EBT_BTN_SHORT, err, sizeof(err));
+                    else if (strcmp(b, "m") == 0)  ok = disp_snap_send_btn(EBT_BTN_MODE,  EBT_BTN_SHORT, err, sizeof(err));
+                    else if (strcmp(b, "lm") == 0) ok = disp_snap_send_btn(EBT_BTN_MODE,  EBT_BTN_LONG,  err, sizeof(err));
+                    else if (strcmp(b, "l+") == 0) ok = disp_snap_send_btn(EBT_BTN_PLUS,  EBT_BTN_LONG,  err, sizeof(err));
+                    else if (strcmp(b, "l-") == 0) ok = disp_snap_send_btn(EBT_BTN_MINUS, EBT_BTN_LONG,  err, sizeof(err));
+                    else snprintf(err, sizeof(err), "unknown btn '%s'", b);
+                } else {
+                    char cmd[72] = {};
+                    size_t pos = 0;
+                    for (int i = 1; i < argc && pos + 2 < sizeof(cmd); i++) {
+                        pos += (size_t)snprintf(cmd + pos, sizeof(cmd) - pos, "%s%s", (i > 1) ? " " : "", argv[i]);
+                    }
+                    ok = disp_snap_send_cmd(cmd, err, sizeof(err));
+                }
+                printf("%s\n", ok ? "DISP OK" : err);
+                fflush(stdout);
+                return ok ? 0 : 1;
             },
             .argtable = NULL,
             .func_w_context = NULL,

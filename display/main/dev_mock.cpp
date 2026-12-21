@@ -12,6 +12,7 @@
 
 static bool s_active = false;
 static bool s_sim = false;
+static bool s_statbar_all = false;
 static uint32_t s_sim_tick = 0;
 
 static DisplayRxData s_mock_rx = {
@@ -67,12 +68,21 @@ static DisplayRxData s_mock_rx = {
     .dow = 5,
     .gps_state = 2,
     .gps_sats = 8,
-    .bt_btn_pressed = false
+    .bt_btn_pressed = false,
+    .vesc_bt_on = false,
+    .indic_seen = true,
+    .bb_active = false,
+    .bb_rem_s = 0
 };
 
 bool dev_mock_is_active(void)
 {
     return s_active;
+}
+
+bool dev_mock_statbar_all(void)
+{
+    return s_active && s_statbar_all;
 }
 
 void dev_mock_apply(DisplayRxData &rx)
@@ -270,6 +280,7 @@ bool dev_mock_handle_cmd(const char *cmd)
     if (strcmp(p, "off") == 0 || strcmp(p, "0") == 0) {
         s_active = false;
         s_sim = false;
+        s_statbar_all = false;
         printf("[MOCK] Вимкнено (active=0)\n");
         fflush(stdout);
         return true;
@@ -462,6 +473,52 @@ bool dev_mock_handle_cmd(const char *cmd)
         }
         ui_set_cruise_state(active, holding, target);
         printf("[MOCK] Cruise: active=%d holding=%d target=%d km/h\n", active, holding, target);
+        fflush(stdout);
+        return true;
+    }
+
+    if (strncmp(p, "statbar", 7) == 0) {
+        p += 7;
+        while (*p && (unsigned char)*p <= 0x20) p++;
+        bool on = (*p == '1' || strcmp(p, "on") == 0 || strcmp(p, "all") == 0 || *p == '\0');
+        s_statbar_all = on;
+        if (on) {
+            s_mock_rx.vesc_online = false;
+            s_mock_rx.portal_on   = true;
+            s_mock_rx.fault_code  = 5;
+            s_mock_rx.bt_status   = 2;
+            s_mock_rx.bt_activity = 1;
+            s_mock_rx.bt_client_count = 1;
+            printf("[MOCK] Status bar overflow test: ON (all 6 icons active)\n");
+        } else {
+            s_mock_rx.vesc_online = true;
+            s_mock_rx.portal_on   = false;
+            s_mock_rx.fault_code  = 0;
+            s_mock_rx.bt_status   = 0;
+            s_mock_rx.bt_activity = 0;
+            s_mock_rx.bt_client_count = 0;
+            printf("[MOCK] Status bar overflow test: OFF\n");
+        }
+        fflush(stdout);
+        return true;
+    }
+
+    if (strncmp(p, "btpin", 5) == 0) {
+        p += 5;
+        while (*p && (unsigned char)*p <= 0x20) p++;
+        uint32_t pin = (uint32_t)strtoul(p, NULL, 10);
+        if (pin > 0) {
+            s_mock_rx.bt_pair_pin = pin;
+            s_mock_rx.bt_pair_timeout_s = 60;
+            s_mock_rx.bt_status = 1;
+            s_mock_rx.bt_pair_req_new = true;
+            strlcpy(s_mock_rx.bt_dev_name, "Pixel 8", sizeof(s_mock_rx.bt_dev_name));
+            printf("[MOCK] BT pairing PIN modal: %06lu\n", (unsigned long)pin);
+        } else {
+            s_mock_rx.bt_pair_pin = 0;
+            s_mock_rx.bt_status = 2;
+            printf("[MOCK] BT pairing modal cleared\n");
+        }
         fflush(stdout);
         return true;
     }

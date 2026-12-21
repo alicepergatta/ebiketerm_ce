@@ -1,3 +1,5 @@
+[ENG](en/can_message_catalog.md) | **УКР**
+
 # CAN-каталог — електровелосипед (двохплатна архітектура)
 
 **Версія:** 1.0 · **Цільова прошивка VESC:** 6.02 · **Оновлено:** 2026-12
@@ -76,7 +78,7 @@ LispBM ловить ці кадри через `event-can-sid`, відповід
 | **0x101** DASH_BATTERY | 2–5 Гц | B0-1 voltage `i16` ×10⁻² V, B2 soc `u8` %, B3-4 I_in `i16` ×10⁻¹ A, B5-6 wh_used `u16` Wh, B7 flags |
 | **0x102** DASH_TEMPS | 1–2 Гц | B0-1 T_fet `i16` ×10⁻¹, B2-3 T_mot `i16` ×10⁻¹, B4-5 T_amb `i16` ×10⁻¹ °C, B6 humidity `u8` %, B7 flags |
 | **0x103** DASH_TRIP | 1 Гц | B0-3 odometer `u32` м, B4-5 trip `u16` ×10 м, B6-7 trip_time `u16` хв |
-| **0x104** DASH_INDIC | on-change + 2 Гц | B0 flags (b0 turnL, b1 turnR, b2 head, b3 high, b4 brake, b5 horn, b6 pas_active, b7 fweak), B1 pas_level `u8`, B2 fault_code `u8`, B3 link_flags (b0 vesc_ok, b1 portal_on, b2 rev_en, b3 wifi_sta_on, b4 wifi_sta_ip), B4-7 reserved |
+| **0x104** DASH_INDIC | on-change + 10 Гц | B0 flags (b0 turnL, b1 turnR, b2 head, b3 high, b4 brake, b5 horn, b6 pas_active, b7 fweak), B1 pas_level `u8`, B2 fault_code `u8`, B3 link_flags (b0 vesc_ok, b1 portal_on, b2 rev_en, b3 wifi_sta_on, b4 wifi_sta_ip, b5 bt_btn, b6 wifi_sta_keep, b7 vesc_bt_on), B4 `bb_active` (0/1), B5-6 `bb_rem_s` `u16` LE (0..600 с), B7 reserved |
 | **0x105** DASH_TIME | 1 Гц | B0-6 `hour, min, sec, date, month, year, dow` (локальний час із урахуванням TZ/DST), B7 `gps_flags` (b0..1=`gps_state`: 0=NA, 1=NO_FIX, 2=OK; b2..7=`sats` 0..63) |
 | **0x106** DASH_MOTOR | 20 Гц | B0-3 erpm `i32`, B4-5 duty `i16` ×10⁻³, B6 flags |
 | **0x107** LOWER_VER | on-connect | B0-1 build_num `u16`, B2-3 year `u16`, B4-7 month/day/hour/min |
@@ -85,6 +87,8 @@ LispBM ловить ці кадри через `event-can-sid`, відповід
 | **0x10A** PULSE_TELE | 10 Гц | B0-1 `wheel_pulses`, B2-3 `pas_pulses`, B4-5 `pas_cadence_x10`, B6 `pas_active`, B7 `pas_magnets` |
 | **0x10B** WIFI_IP | 1 Гц (коли STA увімкн.) | B0..3 `ip[0..3]` (IPv4 у домашній Wi-Fi мережі), B4 `flags` (b0=`STA_ON`, b1=`IP_VALID`), B5 `rssi_abs` `u8`, B6..7 reserved |
 | **0x10E** LOWER_HB | 5–10 Гц | B0 counter `u8`, B1-2 uptime `u16` с, B3 state `u8`, B4 flags (b0 vesc_ok), B5 fw_ver `u8`, B6 proto_ver `u8` |
+| **0x1E0..0x1E1** OTA_CMD / DATA | on-demand | CAN OTA дисплея (команди `start/commit/end/abort` + чанки по 7 Б, блоки 224 Б з CRC16) |
+| **0x1E2** SNAP_CMD | on-demand (на стоянці) | Скріншот по CAN (`1=START`, `2=ACK`, `3=NACK`, `4=ABORT`) та дистанційне керування дисплеєм (`5=REMOTE_BTN`, `6=REMOTE_CMD` ASCII-чанки по 6 Б) |
 
 ### 3b. SCREEN → LOWER (ввід/команди/сенсори керма)
 
@@ -93,11 +97,14 @@ LispBM ловить ці кадри через `event-can-sid`, відповід
 | **0x200** BTN_EVENT | on-event (legacy) | B0 button_id `u8`, B1 event `u8` (1 press,2 release,3 short,4 long,5 repeat), B2 counter `u8` |
 | **0x201** USER_CMD | on-event | B0 cmd_id `u8` (set_mode/light_toggle/turnL/turnR/horn/fweak_toggle/poweroff…), B1 arg `u8`, B2 counter `u8` |
 | **0x202** DRIVE_CMD | 500 Гц | B0-1 `throttle_12b` (0..4095), B2-3 `brake_12b` (0..4095), B4 `counter`, B5 `flags`, B6-7 reserved |
-| **0x203** SETTINGS_WR | on-change | B0 key `u8` (1..26; див. `ebt_can_msgs.h`, зокрема `22=EBT_SET_ENV_SRC`, `23=EBT_SET_WIFI_STA`, `24=EBT_SET_RTC_EPOCH`, `25=EBT_SET_WIFI_STA_KEEP`, `26=EBT_SET_REVERSE_EN`), B1-4 value `u32` (LOWER зберігає в NVS та синхронізує з BLE) |
+| **0x203** SETTINGS_WR | on-change | B0 key `u8` (1..27; див. `ebt_can_msgs.h`, зокрема `22=EBT_SET_ENV_SRC`, `23=EBT_SET_WIFI_STA`, `24=EBT_SET_RTC_EPOCH`, `25=EBT_SET_WIFI_STA_KEEP`, `26=EBT_SET_REVERSE_EN`, `27=EBT_SET_BLACKBOX_REC`), B1-4 value `u32` (LOWER зберігає в NVS та синхронізує з BLE) |
 | **0x205** DISP_SENSORS | 1 Гц | B0-3 `lux_x10` `u32` (VEML7700), B4-5 `raw_als` `u16`, B6-7 `raw_white` `u16` |
 | **0x206** DISP_ENV | 1 Гц | Формат `ebt_dash_env_t` (як `0x108`): локальний BME280/BMP280 дисплея → LOWER (`flags` b0=`VALID`; 0 → `NA`) |
 | **0x207** SCREEN_VER | on-connect | B0-1 build_num `u16`, B2-3 year `u16`, B4-7 month/day/hour/min |
 | **0x20E** SCREEN_HB | 5 Гц | B0 counter `u8`, B1-2 uptime_lo `u16` с, B3 state `u8`, B4 brightness `u8` (%), B5 reset_reason `u8` (`esp_reset_reason_t`), B6-7 uptime_hi `u16` (разом 32-біт uptime с) |
+| **0x2E0** OTA_ACK | on-demand | Підтвердження CAN OTA дисплея (`ready/block_ok/block_nack/complete/error`) |
+| **0x2E1** SNAP_META | on-demand | Метадані CAN-скріншота: `1=BEGIN` (`w`, `h`, `fmt=1 RLE_RGB565`), `2=BLOCK_COMMIT` (`block_idx`, `block_len`, `crc16`), `3=END` (`total_rle_bytes`, `total_blocks`), `4=ERR` |
+| **0x2E2** SNAP_DATA | on-demand | Потік RLE-даних скріншота: B0 `seq` (`0..31`), B1-7 `7 Б` payload (блоки по 224 Б) |
 
 ---
 

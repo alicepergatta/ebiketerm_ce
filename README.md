@@ -1,8 +1,23 @@
+[ENG](README.en.md) | **УКР**
+
 # ebiketerm — Двохплатна CAN-система приладки для електровелосипедів і самокатів на VESC
 
 Відкритий проєкт (**Community Edition**) модульної двохплатної приладової панелі, VCU-контролера та Android Companion-застосунку для електровелосипедів і електросамокатів із контролером **VESC** по шині **CAN 500 кбіт/с**.
 
 > 🚀 **Хочете швидко зібрати й запустити?** Почніть із покрокового **[Quick Start Guide](docs/QUICK_START.md)** — там вибір плат, прошивка, налаштування VESC, парування Android-застосунку та адаптація під велосипед або самокат.
+
+---
+
+## Інтерфейс дисплея
+
+<p align="center">
+  <img src="docs/images/ui_dashboard.png" alt="Dashboard" width="150" />
+  <img src="docs/images/ui_dashboard_full.png" alt="Dashboard (all indicators)" width="150" />
+  <img src="docs/images/ui_stats1.png" alt="STATS 1/2" width="150" />
+  <img src="docs/images/ui_stats2.png" alt="STATS 2/2" width="150" />
+  <img src="docs/images/ui_setup.png" alt="SETUP menu" width="150" />
+  <img src="docs/images/ui_calib.png" alt="Throttle/Brake calibration" width="150" />
+</p>
 
 ---
 
@@ -72,17 +87,24 @@ cd display && idf.py set-target esp32c6 && idf.py build
 
 Для уже прошитих плат оновлюйте лише app-розділ (`0x20000`) або через Wi-Fi/CAN OTA (`/ota`), щоб зберегти NVS (одометр, калібрування, прив'язку VESC).
 
-### Вимоги до VESC
-Протестовано на VESC FW 6.02 (CAN `500 кбіт/с`). У VESC Tool виставити:
+### Перевірені контролери (VESC)
+CAN `500 кбіт/с`. У VESC Tool виставити:
 - **App to Use:** `No App` *(єдине джерело команд тяги — Lower по CAN)*
 - **VESC ID:** `91` *(або синхронізувати з `VESC_NODE_ID` у `lower/main/config.h`; не використовувати `100`)*
 - **CAN Status Messages:** увімкнути `STATUS 1` (50 Гц), `STATUS 2..5` (5–10 Гц)
+
+| Контролер | Прошивка VESC | `mcconf` Signature | Статус |
+|---|---|---|---|
+| **Flipsky 75100 v2** | **`6.02`** | `0x2E43A161` | ✅ Повна підтримка (ліміти + FW) |
+| **Spintend Ubox Single 100V** (`UBOX_SINGLE_100`) | **`6.05`** | `0x3F829CF7` | ✅ Повна підтримка (активний байк) |
+| Інші контролери (`6.06` / `7.00` тощо) | будь-яка 6.x / 7.x | див. `/vesc` | 🟡 Базова CAN-їзда й телеметрія OK; запис `COMM_SET_MCCONF`/FW безпечно заблоковано до додавання профілю (HEX-дамп доступний на **`/vesc`** та **`/api/vesc/dump.txt`**) |
 
 ---
 
 ## TODO / Дорожня карта
 
-- [ ] **PAS v2:** розпізнавання напряму педалювання (вперед/назад) та повноцінний алгоритм допомоги (PAS assist) із незалежними рівнями.
+- [x] **PAS напрям (`FWD`/`REV`):** підтримка **3-провідних Hall-effect датчиків PAS** із конфігурованим детектором напряму за `Duty_H%` (налаштування на `/`, живий тест на `/pas`).
+- [ ] **PAS assist v2:** повноцінний алгоритм допомоги (PAS assist) із незалежними рівнями.
 - [ ] **Blackbox-логи:** високочастотні SD-логи (`20–50 Гц`, `bb_*.csv`) для точного тюнінгу рамп і лімітів.
 - [ ] **OTA з пристрою (Wi-Fi STA):** перевірка та оновлення прошивки напряму з меню дисплея (`stable` ↔ `dev`).
 - [ ] **Круїз-контроль (`Standby / Re-arm`):** утримання швидкості з безпечним скиданням по газу/гальму.

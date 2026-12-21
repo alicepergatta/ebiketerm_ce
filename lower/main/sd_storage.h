@@ -18,6 +18,13 @@ uint64_t sd_free_bytes(void);            // вільне місце, байт (�
 
 void     sd_logging_start(void);         // запускає задачу логування ~1 Гц
 
+// Blackbox (високочастотний запис 25 Гц у окремий файл bb_YYYYMMDD_HHMMSS.csv)
+bool     sd_bb_start(uint32_t duration_s); // 1..600 с (макс 10 хв); false якщо SD не змонтована/пауза
+void     sd_bb_stop(void);
+bool     sd_bb_is_active(void);
+uint16_t sd_bb_remaining_s(void);
+uint32_t sd_bb_rows(void);
+
 // Пауза логування на час роботи веб-порталу. Портал підіймається лише коли
 // стоїмо й тяга заблокована — писати однаково нема чого, зате всі файли на
 // карті лишаються ЦІЛИМИ й закритими, тож їх можна безпечно віддавати по HTTP.

@@ -15,6 +15,7 @@
 #include "vesc_id.h"     // зчитування особи VESC (FW+UUID)
 #include "sd_storage.h"  // sd_log_close() на shutdown
 #include "ota_mgr.h"     // OTA дисплея по CAN
+#include "disp_snap.h"   // Скріншот дисплея по CAN + дистанційне керування
 #include "build_info.h"
 #include "ws2812.h"
 #include "ble_server.h"
@@ -782,6 +783,15 @@ static void rx_task(void *arg)
                         ble_server_set_enabled(sw.val != 0);
                         notify_ble = true;
                     }
+                    else if (sw.key == EBT_SET_BLACKBOX_REC) {
+                        if (sw.val == 0) {
+                            sd_bb_stop();
+                            ESP_LOGI(TAG, "Blackbox STOP via CAN");
+                        } else {
+                            bool ok = sd_bb_start(sw.val);
+                            ESP_LOGI(TAG, "Blackbox START via CAN (%u s) -> %s", (unsigned)sw.val, ok ? "OK" : "FAIL");
+                        }
+                    }
                     else if (sw.key == EBT_SET_ENV_SRC) {
                         uint8_t src = (sw.val <= EBT_ENV_SRC_MEAN) ? (uint8_t)sw.val : EBT_ENV_SRC_AUTO;
                         if (src != EbikeData::instance().getEnvSource()) {
@@ -840,6 +850,18 @@ static void rx_task(void *arg)
                 // Відповідь OTA від дисплея (0x2E0)
                 case EBT_ID_OTA_ACK: {
                     ota_mgr_display_rx_ack(msg);
+                    break;
+                }
+
+                // Скріншот дисплея по CAN (0x2E1 / 0x2E2)
+                case EBT_ID_SNAP_META: {
+                    s_screen_last_us = esp_timer_get_time();
+                    disp_snap_rx_meta(msg.data);
+                    break;
+                }
+                case EBT_ID_SNAP_DATA: {
+                    s_screen_last_us = esp_timer_get_time();
+                    disp_snap_rx_data(msg.data);
                     break;
                 }
 
@@ -1483,7 +1505,7 @@ void can_link_start(void)
         ESP_LOGI(TAG, "Keep STA after reboot enabled -> auto-starting Wi-Fi STA");
         wifi_sta_request_start();
     }
-    xTaskCreatePinnedToCore(screen_watch_task, "scr_watch", 2560, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCore(screen_watch_task, "scr_watch", 3584, NULL, 5, NULL, 0);
     // Блималка поворотників — теж CORE 0 (не реалтайм).
     xTaskCreatePinnedToCore(turn_blink_task, "turn_blink", 3072, NULL, 5, NULL, 0);
 }

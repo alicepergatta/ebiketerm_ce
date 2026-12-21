@@ -36,6 +36,38 @@ typedef struct {
     float   fw_current_max, fw_duty_start;  // ослаблення поля (FOC)
 } vesc_mcconf_t;
 
+typedef enum {
+    VESC_BIND_NONE = 0,
+    VESC_BIND_OK,             // особа + mcconf розібрані й збережені в NVS
+    VESC_BIND_OFFLINE,        // VESC не шле CAN heartbeat
+    VESC_BIND_NO_FW_RESP,     // немає відповіді на COMM_FW_VERSION
+    VESC_BIND_MCCONF_TIMEOUT, // FW отримано, але COMM_GET_MCCONF не прийшов
+    VESC_BIND_MCCONF_CRC,     // COMM_GET_MCCONF прийшов, але CRC не зійшовся
+    VESC_BIND_UNKNOWN_SIG,    // COMM_GET_MCCONF цілий (CRC OK), але signature невідома
+    VESC_BIND_MCCONF_TOO_LARGE, // відповідь VESC більша за буфер прийому
+    VESC_BIND_NVS_FAIL,       // помилка запису в NVS
+} vesc_bind_status_t;
+
+typedef struct {
+    vesc_bind_status_t status;
+    bool               can_online;
+    bool               fw_ok;
+    bool               mcconf_rx;
+    bool               crc_ok;
+    bool               sig_ok;
+    bool               nvs_saved_id;
+    bool               nvs_saved_lim;
+    uint8_t            attempts_fw;
+    uint8_t            attempts_mc;
+    uint16_t           rx_len;
+    uint16_t           crc_rx;
+    uint16_t           crc_calc;
+    uint32_t           sig;
+    uint32_t           ts_ms;
+    uint8_t            unknown_cmd;
+    uint16_t           unknown_len;
+} vesc_bind_report_t;
+
 void             vesc_id_start(void);    // запускає опитування FW + звірку з NVS
 void             vesc_id_request(void);  // надіслати один запит COMM_FW_VERSION
 void             vesc_mcconf_request(void); // запит COMM_GET_MCCONF (дамп mcconf)
@@ -45,7 +77,11 @@ const vesc_id_t *vesc_id_get(void);      // остання зчитана жив
 bool             vesc_id_load_stored(void); // завантажити прив'язану особу з NVS
 const vesc_id_t *vesc_id_get_stored(void); // завантажена збережена особа (з NVS)
 void             vesc_id_bind(void);        // зняти особу+ліміти й зберегти (раз на контролер)
-bool             vesc_id_bind_sync(uint32_t timeout_ms = 2500); // синхронний виклик bind з очікуванням
+bool             vesc_id_bind_sync(uint32_t timeout_ms = 5000); // синхронний виклик bind з очікуванням завершення
+const vesc_bind_report_t *vesc_id_get_report(void);
+const char      *vesc_bind_status_str(vesc_bind_status_t st);
+int              vesc_id_get_mcconf_raw(const uint8_t **out_buf); // останній отриманий mcconf (вкл. CRC bad / unknown sig)
+int              vesc_id_get_fw_raw(const uint8_t **out_buf);     // останній отриманий COMM_FW_VERSION
 void             vesc_id_check(void);       // звірити живу зі збереженою + лог
 void             vesc_dump_current_mcconf(void); // вивести повний hexdump поточного mcconf в лог
 const vesc_mcconf_t *vesc_mcconf_get(void); // прив'язані ліміти (для логіки режимів)

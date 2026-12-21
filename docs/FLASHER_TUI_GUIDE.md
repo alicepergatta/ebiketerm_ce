@@ -1,3 +1,5 @@
+[ENG](en/FLASHER_TUI_GUIDE.md) | **УКР**
+
 # Довідник користувача: TUI Flasher (flash_bike.py)
 
 Скрипт **`tools/flash_bike.py`** — це консольний інструмент розробника та оператора для проєкту **ebiketerm**. Він забезпечує автоматичний пошук плат, прошивку через USB, моніторинг UART-логів у реальному часі та керування налаштуваннями через 2-віконний TUI (Terminal User Interface).
@@ -89,7 +91,10 @@ python3 tools/flash_bike.py --target lower
 
 Коли активне вікно **`[LOWER]`**, текст передається безпосередньо в консоль плати ESP32-S3:
 
-* **`status`** — повний звіт по батареї, VESC, Display (`uptime`, `reset_reason`), датчиках (`ENV`, `Lux`, `GPS`, `RTC`), SD та помилках CAN.
+* **`status`** — повний звіт по батареї, VESC, Display (`uptime`, `reset_reason`), CPU (`Total/C0/C1`), Internal RAM / PSRAM, датчиках (`ENV`, `Lux`, `GPS`, `RTC`), SD та помилках CAN.
+* **`top`** — детальний звіт по завантаженню ядер (`Core 0 / Core 1`), пам'яті (`Internal SRAM`, `PSRAM`) та списку задач FreeRTOS із запасом стеку.
+* **`snap [sd]`** — зняти PNG-скріншот дисплея по CAN (опція `sd` зберігає PNG на MicroSD; живий перегляд і завантаження також доступні на `/screen`).
+* **`disp <btn +|-|m|lm|l+|l- | mock ...>`** — дистанційне натискання кнопок або тестові mock-команди дисплея по CAN (лише на стоянці).
 * **`rtc [get|set|sync]`** — перегляд/встановлення UTC часу DS3231 або ручна синхронізація з GPS.
 * **`env` / `gps` / `pas`** — діагностика BME280/VEML7700, NMEA GPS та PAS-датчика.
 * **`calib`** — зчитування/внесення калібрування АЦП газу і гальма з консолі.
@@ -102,7 +107,7 @@ python3 tools/flash_bike.py --target lower
 * **`help`** — повний список команд консолі нижнього контролера.
 
 > [!TIP]
-> **Бездротовий дебаг (Wi-Fi STA):** коли на байку увімкнено `Wi-Fi STA` (через Dev Menu), ті самі діагностичні команди (`status`, `rtc`, `gps`, `env`, `pas [scope|stop|clear|dump]`, `log on|off` із зупинкою по **`Ctrl+C`**) доступні по мережі через **Telnet (порт `23`)**, а прошивка Lower і Display — через веб-інтерфейс **`/ota`** без кабелю USB.
+> **Бездротовий дебаг (Wi-Fi STA):** коли на байку увімкнено `Wi-Fi STA` (через Dev Menu), ті самі діагностичні команди (`status`, `top`, `snap [sd]`, `disp`, `rtc`, `gps`, `env`, `pas [scope|stop|clear|dump]`, `log on|off` із зупинкою по **`Ctrl+C`**) доступні по мережі через **Telnet (порт `23`)**, живий екран і метрики — на `/screen` та `/api/sys`, а прошивка Lower і Display — через **`/ota`** без кабелю USB.
 
 ---
 

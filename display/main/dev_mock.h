@@ -10,6 +10,9 @@ extern "C" {
 // Чи активний режим симуляції / мок-даних
 bool dev_mock_is_active(void);
 
+// Чи увімкнено тест переповнення статус-бару (усі іконки одночасно)
+bool dev_mock_statbar_all(void);
+
 // Застосовує мок-значення до структури rx
 void dev_mock_apply(DisplayRxData &rx);
 

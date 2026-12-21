@@ -238,6 +238,16 @@ void EbikeData::loadSettings() {
         loaded.env_source = EBT_ENV_SRC_AUTO;
         needs_save = true;
     }
+    if (loaded.pas_dir_en > 1) { loaded.pas_dir_en = 1; needs_save = true; }
+    if (loaded.pas_dir_invert > 1) { loaded.pas_dir_invert = 0; needs_save = true; }
+    if (loaded.pas_duty_fwd_x2 < 60 || loaded.pas_duty_fwd_x2 > 180) { loaded.pas_duty_fwd_x2 = 105; needs_save = true; }
+    if (loaded.pas_duty_rev_x2 < 20 || loaded.pas_duty_rev_x2 > 140) { loaded.pas_duty_rev_x2 = 95; needs_save = true; }
+    if (loaded.pas_duty_rev_x2 >= loaded.pas_duty_fwd_x2) {
+        loaded.pas_duty_fwd_x2 = 105;
+        loaded.pas_duty_rev_x2 = 95;
+        needs_save = true;
+    }
+    if (loaded.pas_dir_confirm < 1 || loaded.pas_dir_confirm > 5) { loaded.pas_dir_confirm = 2; needs_save = true; }
 
     m_settings = loaded;
     m_live.current_mode = m_settings.startup_mode;
@@ -1088,6 +1098,31 @@ void EbikeData::saveCalibToNvs() {
         xSemaphoreGiveRecursive(m_mutex);
     }
     saveSettings();
+}
+
+void EbikeData::setPasDirConfig(uint8_t magnets, uint8_t dir_en, uint8_t dir_invert,
+                                float duty_fwd_pct, float duty_rev_pct, uint8_t confirm_pulses) {
+    if (magnets < 4) magnets = 4;
+    if (magnets > 36) magnets = 36;
+    if (confirm_pulses < 1) confirm_pulses = 1;
+    if (confirm_pulses > 5) confirm_pulses = 5;
+    int fwd_x2 = (int)(duty_fwd_pct * 2.0f + 0.5f);
+    int rev_x2 = (int)(duty_rev_pct * 2.0f + 0.5f);
+    if (fwd_x2 < 60) fwd_x2 = 60;
+    if (fwd_x2 > 180) fwd_x2 = 180;
+    if (rev_x2 < 20) rev_x2 = 20;
+    if (rev_x2 > 140) rev_x2 = 140;
+    if (rev_x2 >= fwd_x2) { fwd_x2 = 105; rev_x2 = 95; }
+
+    if (xSemaphoreTakeRecursive(m_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+        m_settings.pas_magnets     = magnets;
+        m_settings.pas_dir_en      = dir_en ? 1 : 0;
+        m_settings.pas_dir_invert  = dir_invert ? 1 : 0;
+        m_settings.pas_duty_fwd_x2 = (uint8_t)fwd_x2;
+        m_settings.pas_duty_rev_x2 = (uint8_t)rev_x2;
+        m_settings.pas_dir_confirm = confirm_pulses;
+        xSemaphoreGiveRecursive(m_mutex);
+    }
 }
 
 void EbikeData::setEnvSource(uint8_t src) {
