@@ -111,39 +111,78 @@ void PasSensor::update() {
     uint64_t last_interval = s_pas_last_interval;
     uint64_t last_pulse = s_pas_last_time;
     uint32_t noise = s_pas_noise;
+    uint32_t low_us = s_last_low_us;
+    uint32_t high_us = s_last_high_us;
     taskEXIT_CRITICAL(&s_pas_mux);
 
     static uint64_t last_log_time = 0;
     static uint32_t last_logged_pulses = 0;
     static uint32_t last_logged_noise = 0;
 
+    EbikeSettings st = EbikeData::instance().getSettings();
     uint64_t time_since_last = now - last_pulse;
 
     if (last_pulse > 0 && time_since_last < PAS_TIMEOUT_US && last_interval > 0) {
         m_active = true;
-        uint8_t magnets = EbikeData::instance().getSettings().pas_magnets;
+        uint8_t magnets = st.pas_magnets;
         if (magnets < 4 || magnets > 36) magnets = 12;
         // Каденс = 60,000,000 / (interval_us * magnets)
         float raw_rpm = 60000000.0f / (last_interval * (float)magnets);
         if (raw_rpm > 160.0f) raw_rpm = 160.0f;
         m_cadence_rpm = 0.35f * raw_rpm + 0.65f * m_cadence_rpm;
+
+        // Детектор напряму 3-провідного Hall-effect PAS (за асиметрією Duty_H%)
+        uint64_t per = (uint64_t)low_us + (uint64_t)high_us;
+        if (per > 0 && low_us < PAS_TIMEOUT_US && high_us < PAS_TIMEOUT_US) {
+            m_last_duty_high_pct = 100.0f * (float)high_us / (float)per;
+        }
+        if (pulses != m_last_processed_pulse) {
+            m_last_processed_pulse = pulses;
+            if (!st.pas_dir_en) {
+                m_dir = PAS_DIR_FWD;
+                m_fwd_streak = st.pas_dir_confirm;
+            } else if (per > 0 && low_us < PAS_TIMEOUT_US && high_us < PAS_TIMEOUT_US) {
+                float fwd_thr = st.pas_duty_fwd_x2 * 0.5f;
+                float rev_thr = st.pas_duty_rev_x2 * 0.5f;
+                bool is_fwd = false;
+                bool is_rev = false;
+                if (!st.pas_dir_invert) {
+                    is_fwd = (m_last_duty_high_pct >= fwd_thr);
+                    is_rev = (m_last_duty_high_pct <= rev_thr);
+                } else {
+                    float inv_fwd = 100.0f - fwd_thr;
+                    float inv_rev = 100.0f - rev_thr;
+                    is_fwd = (m_last_duty_high_pct <= inv_fwd);
+                    is_rev = (m_last_duty_high_pct >= inv_rev);
+                }
+                if (is_fwd) {
+                    if (m_fwd_streak < st.pas_dir_confirm) m_fwd_streak++;
+                    if (m_fwd_streak >= st.pas_dir_confirm) m_dir = PAS_DIR_FWD;
+                } else if (is_rev) {
+                    m_fwd_streak = 0;
+                    m_dir = PAS_DIR_REV;
+                }
+            }
+        }
     } else {
         m_active = false;
+        m_dir = PAS_DIR_IDLE;
+        m_fwd_streak = 0;
         m_cadence_rpm = 0.0f;
     }
     m_pulse_count = pulses;
 
     // Оновлюємо стан PAS в загальній телеметрії EbikeData
-    EbikeData::instance().setPasState(m_active, m_cadence_rpm);
+    EbikeData::instance().setPasState(isForwardActive(), (m_dir == PAS_DIR_REV) ? 0.0f : m_cadence_rpm);
 
     // Логування раз на 1 секунду (коли увімкнено stream або INFO)
     if (now - last_log_time >= 1000000) {
         uint32_t valid_per_sec = pulses - last_logged_pulses;
         uint32_t noise_per_sec = noise - last_logged_noise;
         int gpio_level = gpio_get_level((gpio_num_t)PIN_PAS);
-        uint8_t magnets = EbikeData::instance().getSettings().pas_magnets;
+        uint8_t magnets = st.pas_magnets;
 
-        ESP_LOGI(TAG, "GPIO%d=%d | pulses:%lu (+%lu/s) noise:(+%lu/s) | int:%llu us | %.1f RPM (%u mag) | %s",
+        ESP_LOGI(TAG, "GPIO%d=%d | pulses:%lu (+%lu/s) noise:(+%lu/s) | int:%llu us | %.1f RPM (%u mag) | dir=%s (dutyH=%.1f%%)",
                  PIN_PAS, gpio_level,
                  (unsigned long)pulses,
                  (unsigned long)valid_per_sec,
@@ -151,7 +190,8 @@ void PasSensor::update() {
                  (unsigned long long)last_interval,
                  m_cadence_rpm,
                  (unsigned)magnets,
-                 m_active ? "ACTIVE" : "idle");
+                 getDirectionStr(),
+                 m_last_duty_high_pct);
 
         last_log_time = now;
         last_logged_pulses = pulses;
@@ -180,12 +220,21 @@ PasDiag PasSensor::getDiag() const {
     taskEXIT_CRITICAL(&s_pas_mux);
 
     uint64_t per = (uint64_t)d.last_low_us + (uint64_t)d.last_high_us;
+    EbikeSettings st = EbikeData::instance().getSettings();
     d.last_period_us = (per > 0xFFFFFFFFULL) ? 0xFFFFFFFFUL : (uint32_t)per;
     d.duty_low_pct   = (per > 0) ? (100.0f * (float)d.last_low_us / (float)per) : 0.0f;
+    d.duty_high_pct  = (per > 0) ? (100.0f * (float)d.last_high_us / (float)per) : 0.0f;
     d.cadence_rpm    = m_cadence_rpm;
     d.gpio_level     = (uint8_t)gpio_get_level((gpio_num_t)PIN_PAS);
-    d.magnets        = EbikeData::instance().getSettings().pas_magnets;
+    d.magnets        = st.pas_magnets;
+    d.dir            = (int8_t)m_dir;
+    d.fwd_streak     = m_fwd_streak;
     d.active         = m_active;
+    d.dir_en         = (st.pas_dir_en != 0);
+    d.dir_invert     = (st.pas_dir_invert != 0);
+    d.fwd_thr_pct    = st.pas_duty_fwd_x2 * 0.5f;
+    d.rev_thr_pct    = st.pas_duty_rev_x2 * 0.5f;
+    d.confirm_pulses = st.pas_dir_confirm;
     return d;
 }
 
@@ -242,5 +291,9 @@ void PasSensor::clearCapture() {
     s_last_edge_lvl = lvl;
     taskEXIT_CRITICAL(&s_pas_mux);
     m_pulse_count = 0;
+    m_dir = PAS_DIR_IDLE;
+    m_fwd_streak = 0;
+    m_last_processed_pulse = 0;
+    m_last_duty_high_pct = 0.0f;
     ESP_LOGI(TAG, "PAS capture buffer cleared (lvl=%u)", (unsigned)lvl);
 }

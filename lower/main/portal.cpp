@@ -370,6 +370,23 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         (unsigned)st.ws2812_r, (unsigned)st.ws2812_g, (unsigned)st.ws2812_b);
     httpd_resp_sendstr_chunk(req, b);
 
+    snprintf(b, sizeof(b),
+        "<h2>PAS (3-провідний Hall-effect)</h2>"
+        "<label><span>Магнітів на диску (4..36)</span><input name='pas_mag' type='number' min='4' max='36' value='%u'></label>"
+        "<label><span>Детектор напряму (FWD/REV)</span><select name='pas_de'>"
+        "<option value='1'%s>Увімкнено</option><option value='0'%s>Вимкнено</option></select></label>"
+        "<label><span>Інверсія напряму</span><select name='pas_inv'>"
+        "<option value='0'%s>FWD &gt; REV (типовий)</option><option value='1'%s>FWD &lt; REV (інверт.)</option></select></label>"
+        "<label><span>Поріг FWD, Duty_H %%</span><input name='pas_fwd' type='number' step='0.5' min='30' max='90' value='%.1f'></label>"
+        "<label><span>Поріг REV, Duty_H %%</span><input name='pas_rev' type='number' step='0.5' min='10' max='70' value='%.1f'></label>"
+        "<label><span>Підтвердження FWD, імп. (1..5)</span><input name='pas_cfm' type='number' min='1' max='5' value='%u'></label>",
+        (unsigned)st.pas_magnets,
+        st.pas_dir_en ? " selected" : "", !st.pas_dir_en ? " selected" : "",
+        !st.pas_dir_invert ? " selected" : "", st.pas_dir_invert ? " selected" : "",
+        st.pas_duty_fwd_x2 * 0.5f, st.pas_duty_rev_x2 * 0.5f,
+        (unsigned)st.pas_dir_confirm);
+    httpd_resp_sendstr_chunk(req, b);
+
     // ── режими їзди (N,1..5) ──
     httpd_resp_sendstr_chunk(req,
         "<h2>Режими</h2><div class='table-wrap'>"
@@ -487,6 +504,15 @@ static esp_err_t save_post(httpd_req_t *req)
     uint8_t rgb_b = (uint8_t)form_int(body, "rgb_b", st.ws2812_b);
     d.setWs2812Color(rgb_r, rgb_g, rgb_b);
     ws2812_set_color(rgb_r, rgb_g, rgb_b);
+
+    d.setPasDirConfig(
+        (uint8_t)form_int(body, "pas_mag", st.pas_magnets),
+        (uint8_t)form_int(body, "pas_de",  st.pas_dir_en),
+        (uint8_t)form_int(body, "pas_inv", st.pas_dir_invert),
+        form_float(body, "pas_fwd", st.pas_duty_fwd_x2 * 0.5f),
+        form_float(body, "pas_rev", st.pas_duty_rev_x2 * 0.5f),
+        (uint8_t)form_int(body, "pas_cfm", st.pas_dir_confirm)
+    );
 
     // режими: m0s/m0d/m0e/m0v ... m5v
     for (uint8_t i = 0; i < RIDE_MODE_COUNT; i++) {
@@ -1601,15 +1627,21 @@ static esp_err_t api_pas_get(httpd_req_t *req)
         n = PasSensor::instance().getRecentEdges(edges, MAX_JSON_EDGES, &total_seq);
     }
 
-    char buf[384];
+    char buf[448];
+    const char *dir_str = (d.dir == PAS_DIR_FWD) ? "FWD" : (d.dir == PAS_DIR_REV ? "REV" : "IDLE");
     snprintf(buf, sizeof(buf),
-        "{\"gpio\":%u,\"active\":%s,\"pulses\":%lu,\"edges_total\":%lu,\"noise\":%lu,\"glitches\":%lu,"
-        "\"low_us\":%lu,\"high_us\":%lu,\"period_us\":%lu,\"duty_low\":%.1f,\"rpm\":%.1f,\"magnets\":%u,\"edges\":[",
+        "{\"gpio\":%u,\"active\":%s,\"dir\":%d,\"dir_str\":\"%s\",\"fwd_streak\":%u,"
+        "\"dir_en\":%s,\"dir_invert\":%s,\"fwd_thr\":%.1f,\"rev_thr\":%.1f,\"confirm\":%u,"
+        "\"pulses\":%lu,\"edges_total\":%lu,\"noise\":%lu,\"glitches\":%lu,"
+        "\"low_us\":%lu,\"high_us\":%lu,\"period_us\":%lu,\"duty_low\":%.1f,\"duty_high\":%.1f,\"rpm\":%.1f,\"magnets\":%u,\"edges\":[",
         (unsigned)d.gpio_level, d.active ? "true" : "false",
+        (int)d.dir, dir_str, (unsigned)d.fwd_streak,
+        d.dir_en ? "true" : "false", d.dir_invert ? "true" : "false",
+        d.fwd_thr_pct, d.rev_thr_pct, (unsigned)d.confirm_pulses,
         (unsigned long)d.pulses, (unsigned long)total_seq,
         (unsigned long)d.noise, (unsigned long)d.glitches,
         (unsigned long)d.last_low_us, (unsigned long)d.last_high_us, (unsigned long)d.last_period_us,
-        d.duty_low_pct, d.cadence_rpm, (unsigned)d.magnets);
+        d.duty_low_pct, d.duty_high_pct, d.cadence_rpm, (unsigned)d.magnets);
     httpd_resp_sendstr_chunk(req, buf);
 
     for (size_t i = 0; i < n; i++) {
@@ -1674,10 +1706,12 @@ static esp_err_t pas_page_get(httpd_req_t *req)
         "<button class='btn' id='pb' onclick='tog()'>Пауза</button> "
         "<a class='btn pri' href='/api/pas.csv'>Завантажити CSV</a></p>"
         "<canvas id='cv' width='640' height='160' style='width:100%;max-width:640px;height:160px;background:#0b1220;border:1px solid #334155;border-radius:8px'></canvas>"
+        "<div id='dirb' style='padding:14px;border-radius:8px;margin:10px 0;font-size:20px;font-weight:700;text-align:center;background:#1e293b;color:#94a3b8'>IDLE (стоїть)</div>"
         "<table id='st'><tr><td class='k'>Стан</td><td id='v_st'>...</td></tr>"
+        "<tr><td class='k'>Напрям / Поріг</td><td id='v_dir'>-</td></tr>"
         "<tr><td class='k'>Фронти / Імпульси</td><td id='v_cnt'>0 / 0</td></tr>"
         "<tr><td class='k'>T_low / T_high</td><td id='v_lh'>-</td></tr>"
-        "<tr><td class='k'>Період / Duty LOW</td><td id='v_dp'>-</td></tr>"
+        "<tr><td class='k'>Період / Duty_H / Duty_L</td><td id='v_dp'>-</td></tr>"
         "<tr><td class='k'>Каденс / Брязкіт (&lt;200мкс)</td><td id='v_rg'>-</td></tr></table>"
         "<h2>Останні цикли (LOW + HIGH)</h2>"
         "<pre id='tbl' style='background:#0b1220;padding:8px;border-radius:8px;overflow:auto;font-size:12px;color:#cbd5e1'>Крутни педалі вперед або назад...</pre>"
@@ -1708,16 +1742,21 @@ static esp_err_t pas_page_get(httpd_req_t *req)
         " if(!run)return;"
         " fetch('/api/pas').then(r=>r.json()).then(d=>{"
         "  document.getElementById('v_st').textContent='GPIO13='+d.gpio+(d.active?' (PEDALING)':' (idle)');"
+        "  const db=document.getElementById('dirb');"
+        "  if(d.dir===1){db.textContent='ВПЕРЕД (FWD)  •  Duty_H '+d.duty_high.toFixed(1)+'%';db.style.background='#14532d';db.style.color='#86efac';}"
+        "  else if(d.dir===-1){db.textContent='НАЗАД (REV)  •  Duty_H '+d.duty_high.toFixed(1)+'%';db.style.background='#7c2d12';db.style.color='#fdba74';}"
+        "  else{db.textContent='IDLE (стоїть)';db.style.background='#1e293b';db.style.color='#94a3b8';}"
+        "  document.getElementById('v_dir').textContent=d.dir_str+' | en='+(d.dir_en?'ON':'OFF')+' | FWD>='+d.fwd_thr.toFixed(1)+'% REV<='+d.rev_thr.toFixed(1)+'% (x'+d.confirm+')';"
         "  document.getElementById('v_cnt').textContent=d.edges_total+' фронтів / '+d.pulses+' імп. (noise='+d.noise+')';"
         "  document.getElementById('v_lh').textContent=(d.low_us/1000).toFixed(2)+' мс / '+(d.high_us/1000).toFixed(2)+' мс';"
-        "  document.getElementById('v_dp').textContent=(d.period_us/1000).toFixed(2)+' мс | Duty LOW = '+d.duty_low.toFixed(1)+'%';"
+        "  document.getElementById('v_dp').textContent=(d.period_us/1000).toFixed(2)+' мс | H='+d.duty_high.toFixed(1)+'% / L='+d.duty_low.toFixed(1)+'%';"
         "  document.getElementById('v_rg').textContent=d.rpm.toFixed(1)+' RPM ('+d.magnets+' mag) | glitches='+d.glitches;"
         "  draw(d.edges,d.gpio);"
         "  let rows=[],low=null;"
         "  for(const [dt,lvl] of d.edges){"
         "   if(lvl===1){low=dt;}else if(low!==null){"
-        "    let p=low+dt,du=p?(100*low/p):0;"
-        "    rows.push('LOW='+(low/1000).toFixed(2).padStart(6)+'ms  HIGH='+(dt/1000).toFixed(2).padStart(6)+'ms  T='+(p/1000).toFixed(2).padStart(6)+'ms  dutyL='+du.toFixed(1).padStart(5)+'%');"
+        "    let p=low+dt,dh=p?(100*dt/p):0,dl=p?(100*low/p):0;"
+        "    rows.push('LOW='+(low/1000).toFixed(2).padStart(6)+'ms  HIGH='+(dt/1000).toFixed(2).padStart(6)+'ms  T='+(p/1000).toFixed(2).padStart(6)+'ms  dutyH='+dh.toFixed(1).padStart(5)+'%  dutyL='+dl.toFixed(1).padStart(5)+'%');"
         "    low=null;"
         "   }"
         "  }"

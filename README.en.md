@@ -97,7 +97,8 @@ Tested on VESC FW 6.02 (CAN `500 kbps`). Configure in VESC Tool:
 
 ## TODO / Roadmap
 
-- [ ] **PAS v2:** pedal direction detection (forward/backward) and full PAS assist algorithm with independent levels.
+- [x] **PAS direction (`FWD`/`REV`):** **currently supported: 3-wire Hall-effect PAS sensors** with configurable `Duty_H%` direction detection (tunable on `/`, live test on `/pas`).
+- [ ] **PAS assist v2:** full PAS assist algorithm with independent levels.
 - [ ] **Blackbox logs:** high-frequency SD logs (`20–50 Hz`, `bb_*.csv`) for precise ramp and limit tuning.
 - [ ] **On-device OTA (Wi-Fi STA):** check and update firmware directly from the display menu (`stable` ↔ `dev`).
 - [ ] **Cruise Control (`Standby / Re-arm`):** speed hold with safe disengage on throttle/brake input.

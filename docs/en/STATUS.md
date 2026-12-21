@@ -142,7 +142,7 @@ Wi-Fi runs on Core 0 at high priority, so all real-time CAN and drive control ta
 ### Sensors, Climate, Time, Navigation & Lighting
 - **Dual-ENV (two BME280 + VEML7700):** on handlebar (`Display`) and in enclosure (`Lower`) with source selection (`Auto` / `Display` / `Lower` / `Mean`), `[D]/[L]/[M]` tag, and both sensors logged to SD CSV (`NA` if absent). Silent I2C auto-detect (`i2c_master_probe`) with no NACK log spam.
 - **DS3231 RTC + UART1 GPS:** RTC stores pure **UTC**; local offset and DST (`off/auto/on`) are applied only on display (`rtc_add_minutes()`). Manual `GPS → RTC` sync (protects against GPS EW spoofing) + RTC sync from Android Companion (`EBT_SET_RTC_EPOCH = 24`) and Telnet `rtc set`.
-- **Speedometry (VESC / Hall GPIO14 / Hybrid) & PAS (`GPIO13`):** `RIDE TIME` accumulates on motion or pedaling; PAS ISR runs on **`GPIO_INTR_ANYEDGE`** with a 512-edge ring buffer (200 µs glitch filter), **`/pas`** web oscilloscope (`/api/pas`, `/api/pas.csv`), and Telnet `pas [scope|stop|clear|dump]`.
+- **Speedometry (VESC / Hall GPIO14 / Hybrid) & PAS (`GPIO13`):** `RIDE TIME` accumulates on motion or pedaling; **currently supported: 3-wire Hall-effect PAS sensors** (5V → optocoupler `GPIO13`). The ISR runs on **`GPIO_INTR_ANYEDGE`** with a 512-edge ring buffer (200 µs glitch filter), **`/pas`** web oscilloscope (`/api/pas`, `/api/pas.csv`), Telnet `pas [scope|stop|clear|dump]`, and configurable **`FWD`/`REV` direction detection** based on `Duty_H%` asymmetry (thresholds, polarity inversion, and confirmation pulse count configurable in the web portal `/`).
 - **Lighting & Indicators:** low/high beam + auto-light (`VEML7700`), turn signals & hazards (`turn_blink_task` on Core 0 — Display sends intent, Lower drives blink phase), brake light (`>150‰ / <100‰` hysteresis), horn (`GPIO8`), WS2812 drivers (`GPIO11/12` on Lower, `GPIO8` on Display, 8×8 matrix stub).
 - **IMU BMI160:** accelerometer/gyroscope init and readout on I2C0 (`/api/live` → `imu`).
 
@@ -168,7 +168,8 @@ Wi-Fi runs on Core 0 at high priority, so all real-time CAN and drive control ta
 
 ## 7. Current Roadmap (Planned Next)
 
-- [ ] **PAS v2:** pedal direction detection (forward/backward using captured `/pas` waveforms) and independent PAS assist levels separate from `MODE 1..5`.
+- [x] **PAS direction (`FWD`/`REV`):** configurable direction detection for 3-wire Hall-effect PAS sensors via `Duty_H%` (tunable on `/` with live indicator on `/pas`).
+- [ ] **PAS assist v2:** independent PAS assist levels separate from `MODE 1..5`.
 - [ ] **Blackbox Mode:** dedicated high-rate SD logs (`20–50 Hz`, `bb_*.csv`) for precise tuning of ramps, currents, and ride mode limits.
 - [ ] **`stable` / `dev` Branches & On-Device OTA (Wi-Fi STA):** `Check Update` in Dev Menu with bidirectional channel switching (including `dev → stable` downgrade).
 - [ ] **Cruise Control (`Standby / Re-arm`):** speed hold with disengage on throttle/brake touch and re-engage support.

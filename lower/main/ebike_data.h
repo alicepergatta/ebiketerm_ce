@@ -137,6 +137,13 @@ struct EbikeSettings {
 
     // --- Джерело ENV-сенсора (BME280): 0=Auto(Disp->Lwr), 1=Display, 2=Lower, 3=Mean ---
     uint8_t env_source = 0;
+
+    // --- Детектор напряму 3-провідного Hall-effect PAS (за асиметрією Duty_H%) ---
+    uint8_t pas_dir_en      = 1;   // 0 = ігнорувати напрям, 1 = розрізняти FWD/REV
+    uint8_t pas_dir_invert  = 0;   // 0 = FWD має вищий Duty_H%, 1 = FWD має нижчий Duty_H%
+    uint8_t pas_duty_fwd_x2 = 105; // поріг FWD у піввідсотках (105 => 52.5% Duty_H)
+    uint8_t pas_duty_rev_x2 = 95;  // поріг REV у піввідсотках (95 => 47.5% Duty_H)
+    uint8_t pas_dir_confirm = 2;   // поспіль FWD-імпульсів для підтвердження FWD (1..5)
 };
 
 struct EbikeLive {
@@ -263,6 +270,10 @@ public:
 
     // Задній хід (Reverse)
     void    setReverseConfig(uint8_t enabled, float speed_limit = 6.0f, float current_scale = 0.25f);
+
+    // Конфігурація детектора напряму 3-провідного Hall-effect PAS
+    void    setPasDirConfig(uint8_t magnets, uint8_t dir_en, uint8_t dir_invert,
+                            float duty_fwd_pct, float duty_rev_pct, uint8_t confirm_pulses);
     
     // Перемикач режимів
     void toggleMode();  // Циклічний (для сумісності)
