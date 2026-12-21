@@ -2,6 +2,7 @@
 #include "config.h"
 #include "can_link.h"     // vesc_online()
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "driver/twai.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,10 +32,19 @@ static vesc_mcconf_t s_mc_live   = {};   // живі ліміти (останн�
 static vesc_mcconf_t s_mc_stored = {};   // прив'язані ліміти (NVS)
 
 static uint8_t       s_buf[1024];        // буфер збирання багатокадрової відповіді
-static uint8_t       s_mcconf_raw[1024]; // окремий знімок mcconf (не затирається COMM_FW_VERSION)
+static uint8_t       s_mcconf_raw[1024]; // окремий знімок mcconf (вкл. CRC bad / unknown sig для діагностики)
 static volatile int  s_mcconf_len = 0;   // >0 = mcconf отримано цілим (CRC ok)
+static volatile int  s_mcconf_last_len = 0;
+static volatile uint16_t s_mcconf_last_crc_rx = 0;
+static volatile uint16_t s_mcconf_last_crc_calc = 0;
+static uint8_t       s_fw_raw[96];       // останній COMM_FW_VERSION пакет
+static volatile int  s_fw_raw_len = 0;
 static volatile bool s_mcconf_bad = false;
 static volatile bool s_do_bind    = false; // запит Bind із кнопки/команди
+static volatile uint32_t s_bind_seq = 0;   // лічильник завершених операцій do_bind()
+static vesc_bind_report_t s_report = {};
+static volatile uint8_t  s_unknown_cmd = 0;
+static volatile uint16_t s_unknown_len = 0;
 
 typedef struct {
     float current;
@@ -287,6 +297,32 @@ static void vesc_mcconf_log(const vesc_mcconf_t *m) {
              m->min_vin, m->max_vin, m->batt_cut_end, m->batt_cut_start);
 }
 
+const vesc_bind_report_t *vesc_id_get_report(void) { return &s_report; }
+
+const char *vesc_bind_status_str(vesc_bind_status_t st) {
+    switch (st) {
+        case VESC_BIND_NONE:           return "NONE";
+        case VESC_BIND_OK:             return "OK";
+        case VESC_BIND_OFFLINE:        return "VESC_OFFLINE";
+        case VESC_BIND_NO_FW_RESP:     return "NO_FW_RESPONSE";
+        case VESC_BIND_MCCONF_TIMEOUT: return "MCCONF_TIMEOUT";
+        case VESC_BIND_MCCONF_CRC:     return "MCCONF_CRC_MISMATCH";
+        case VESC_BIND_UNKNOWN_SIG:    return "UNKNOWN_SIGNATURE";
+        case VESC_BIND_NVS_FAIL:       return "NVS_ERROR";
+        default:                       return "UNKNOWN";
+    }
+}
+
+int vesc_id_get_mcconf_raw(const uint8_t **out_buf) {
+    if (out_buf) *out_buf = s_mcconf_raw;
+    return s_mcconf_last_len;
+}
+
+int vesc_id_get_fw_raw(const uint8_t **out_buf) {
+    if (out_buf) *out_buf = s_fw_raw;
+    return s_fw_raw_len;
+}
+
 // Повний hex — для перерозбору, якщо колись signature стане невідомою.
 static void vesc_mcconf_hexdump(const uint8_t *b, int len) {
     for (int r = 0; r < len; r += 16) {
@@ -299,10 +335,9 @@ static void vesc_mcconf_hexdump(const uint8_t *b, int len) {
 
 // Зручна обгортка для дампу поточного отриманого mcconf буфера
 void vesc_dump_current_mcconf(void) {
-    if (s_mcconf_len > 1) {
-        ESP_LOGI(TAG, "--- Друкую весь mcconf hexdump (len=%d) ---", s_mcconf_len - 1);
-        // s_buf + 1 пропукає перший байт команди COMM_GET_MCCONF
-        vesc_mcconf_hexdump(s_buf + 1, s_mcconf_len - 1);
+    if (s_mcconf_last_len > 1) {
+        ESP_LOGI(TAG, "--- Друкую весь mcconf hexdump (len=%d) ---", s_mcconf_last_len - 1);
+        vesc_mcconf_hexdump(s_mcconf_raw + 1, s_mcconf_last_len - 1);
     } else {
         ESP_LOGW(TAG, "mcconf буфер порожній або ще не завантажений!");
     }
@@ -387,6 +422,8 @@ static void vesc_mcconf_parse(const uint8_t *b, int len) {
 
     } else {
         m.valid = false;
+        s_mc_live.valid = false;
+        s_mc_live.signature = sig;
         ESP_LOGW(TAG, "mcconf signature 0x%08X НЕВІДОМА (очік. 6.02=0x%08X / 6.05=0x%08X) — значенням не довіряю.",
                  (unsigned)sig, (unsigned)VESC_MCCONF_SIG_602, (unsigned)VESC_MCCONF_SIG_605);
         ESP_LOGW(TAG, "Друкую hex для перерозбору під нову прошивку:");
@@ -415,14 +452,22 @@ void vesc_id_rx_frame(uint8_t packet, const uint8_t *d, int len) {
         int rxlen = (d[2] << 8) | d[3];
         if (rxlen <= 0 || rxlen > (int)sizeof(s_buf)) return;
         switch (s_buf[0]) {                       // перший байт = command-id
-            case COMM_FW_VERSION:
+            case COMM_FW_VERSION: {
+                int cpy = (rxlen < (int)sizeof(s_fw_raw)) ? rxlen : (int)sizeof(s_fw_raw);
+                memcpy(s_fw_raw, s_buf, cpy);
+                s_fw_raw_len = cpy;
                 vesc_id_parse(s_buf, rxlen);
                 break;
+            }
             case COMM_GET_MCCONF: {
                 uint16_t crc_rx   = (d[4] << 8) | d[5];
                 uint16_t crc_calc = vesc_crc16(s_buf, rxlen);
+                // Завжди зберігаємо останній пакет (навіть при CRC mismatch) для діагностичного HEX-дампу
+                memcpy(s_mcconf_raw, s_buf, rxlen);
+                s_mcconf_last_len      = rxlen;
+                s_mcconf_last_crc_rx   = crc_rx;
+                s_mcconf_last_crc_calc = crc_calc;
                 if (crc_rx == crc_calc) {
-                    memcpy(s_mcconf_raw, s_buf, rxlen); // виділений знімок, не затирається COMM_FW_VERSION!
                     s_mcconf_len = rxlen;
                 } else {
                     s_mcconf_bad = true;    // буде ретрай
@@ -430,6 +475,8 @@ void vesc_id_rx_frame(uint8_t packet, const uint8_t *d, int len) {
                 break;
             }
             default:
+                s_unknown_cmd = s_buf[0];
+                s_unknown_len = (uint16_t)rxlen;
                 ESP_LOGW(TAG, "невідома відповідь cmd=%u len=%d", s_buf[0], rxlen);
         }
     }
@@ -469,46 +516,121 @@ void vesc_id_check(void) {
 
 // ── Bind: зняти особу + mcconf і зберегти разом (раз на контролер) ─────────────
 // Запит mcconf із ретраями за CRC; повертає true якщо зібрано цілим.
-static bool mcconf_fetch(void) {
+static bool mcconf_fetch(int *out_attempts) {
     s_mcconf_len = 0;
+    s_mcconf_bad = false;
+    int att = 0;
     for (int attempt = 0; attempt < 6 && s_mcconf_len == 0; attempt++) {
+        att = attempt + 1;
         s_mcconf_bad = false;
         vesc_mcconf_request();
         for (int w = 0; w < 30 && s_mcconf_len == 0 && !s_mcconf_bad; w++)
             vTaskDelay(pdMS_TO_TICKS(50));
-        if (s_mcconf_bad) ESP_LOGW(TAG, "mcconf CRC не зійшовся — повтор #%d", attempt + 1);
+        if (s_mcconf_bad) ESP_LOGW(TAG, "mcconf CRC не зійшовся — повтор #%d", att);
     }
-    if (s_mcconf_len > 0) { vesc_mcconf_parse(s_mcconf_raw + 1, s_mcconf_len - 1); return true; }
+    if (out_attempts) *out_attempts = att;
+    if (s_mcconf_len > 0) {
+        s_mc_live.valid = false;
+        vesc_mcconf_parse(s_mcconf_raw + 1, s_mcconf_len - 1);
+        return true;
+    }
     ESP_LOGW(TAG, "mcconf не отримано цілим");
     return false;
 }
 
 static void do_bind(void) {
+    vesc_bind_report_t rep = {};
+    rep.ts_ms      = (uint32_t)(esp_timer_get_time() / 1000);
+    rep.can_online = vesc_online();
+    s_unknown_cmd  = 0;
+    s_unknown_len  = 0;
+
+    if (!rep.can_online) {
+        // Все одно зробимо 1 швидку спробу FW — раптом heartbeat просто не встиг оновитись
+        s_id.valid = false;
+    }
+
+    int fw_att = 0;
     for (int retry = 0; retry < 4 && !s_id.valid; retry++) {
+        fw_att = retry + 1;
         vesc_id_request();
         for (int w = 0; w < 10 && !s_id.valid; w++) {
             vTaskDelay(pdMS_TO_TICKS(50));
         }
     }
-    if (!s_id.valid) { ESP_LOGW(TAG, "Bind: немає живої особи VESC (контролер офлайн або немає відповіді по CAN)"); return; }
-    bool got = mcconf_fetch();                 // s_mc_live заповниться, якщо цілий
+    rep.attempts_fw = (uint8_t)fw_att;
+    rep.fw_ok       = s_id.valid;
+    rep.unknown_cmd = s_unknown_cmd;
+    rep.unknown_len = s_unknown_len;
+
+    if (!s_id.valid) {
+        rep.status = rep.can_online ? VESC_BIND_NO_FW_RESP : VESC_BIND_OFFLINE;
+        s_report = rep;
+        s_bind_seq++;
+        ESP_LOGW(TAG, "Bind: %s (online=%d, attempts=%d)",
+                 vesc_bind_status_str(rep.status), (int)rep.can_online, fw_att);
+        return;
+    }
+
+    rep.can_online = true; // раз відповів на FW, CAN живий
+    int mc_att = 0;
+    s_mcconf_last_len = 0;
+    s_mcconf_last_crc_rx = 0;
+    s_mcconf_last_crc_calc = 0;
+    bool got = mcconf_fetch(&mc_att);
+    rep.attempts_mc = (uint8_t)mc_att;
+    rep.mcconf_rx   = (s_mcconf_last_len > 0);
+    rep.rx_len      = (uint16_t)s_mcconf_last_len;
+    rep.crc_rx      = s_mcconf_last_crc_rx;
+    rep.crc_calc    = s_mcconf_last_crc_calc;
+    rep.crc_ok      = got;
+    rep.sig         = s_mc_live.signature;
+    rep.sig_ok      = (got && s_mc_live.valid);
+    rep.unknown_cmd = s_unknown_cmd;
+    rep.unknown_len = s_unknown_len;
 
     nvs_handle_t h;
-    if (nvs_open(VESC_NVS_NS, NVS_READWRITE, &h) != ESP_OK) { ESP_LOGW(TAG, "Bind: NVS open fail"); return; }
+    if (nvs_open(VESC_NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        rep.status = VESC_BIND_NVS_FAIL;
+        s_report = rep;
+        s_bind_seq++;
+        ESP_LOGW(TAG, "Bind: NVS open fail");
+        return;
+    }
     s_stored = s_id; s_stored.valid = true;
-    nvs_set_blob(h, KEY_VESC_ID, &s_stored, sizeof(s_stored));     // особу — завжди
+    if (nvs_set_blob(h, KEY_VESC_ID, &s_stored, sizeof(s_stored)) == ESP_OK) {
+        rep.nvs_saved_id = true;
+    }
     bool lim_ok = (got && s_mc_live.valid);
     if (lim_ok) {
         s_mc_stored = s_mc_live;
-        nvs_set_blob(h, KEY_VESC_LIM, &s_mc_stored, sizeof(s_mc_stored));
+        if (nvs_set_blob(h, KEY_VESC_LIM, &s_mc_stored, sizeof(s_mc_stored)) == ESP_OK) {
+            rep.nvs_saved_lim = true;
+        }
     }
     nvs_commit(h); nvs_close(h);
 
+    if (!rep.nvs_saved_id) {
+        rep.status = VESC_BIND_NVS_FAIL;
+    } else if (lim_ok) {
+        rep.status = VESC_BIND_OK;
+    } else if (got && !s_mc_live.valid) {
+        rep.status = VESC_BIND_UNKNOWN_SIG;
+    } else if (rep.mcconf_rx && !got) {
+        rep.status = VESC_BIND_MCCONF_CRC;
+    } else {
+        rep.status = VESC_BIND_MCCONF_TIMEOUT;
+    }
+    s_report = rep;
+    s_bind_seq++;
+
     char us[40]; uuid_str(s_stored.uuid, us, sizeof(us));
-    ESP_LOGI(TAG, "Прив'язано VESC: FW %d.%02d hw=%s UUID=%s",
-             s_stored.fw_major, s_stored.fw_minor, s_stored.hw_name, us);
+    ESP_LOGI(TAG, "Прив'язано VESC: FW %d.%02d hw=%s UUID=%s | status=%s",
+             s_stored.fw_major, s_stored.fw_minor, s_stored.hw_name, us,
+             vesc_bind_status_str(rep.status));
     if (lim_ok) { ESP_LOGI(TAG, "Bind OK: особу + ліміти збережено."); vesc_mcconf_log(&s_mc_stored); }
-    else        ESP_LOGW(TAG, "Bind: особу збережено; ЛІМІТИ не оновлено (невідома signature або втрата кадрів) — лишились попередні.");
+    else        ESP_LOGW(TAG, "Bind: особу збережено; ЛІМІТИ не оновлено (%s, sig=0x%08X, len=%u).",
+                         vesc_bind_status_str(rep.status), (unsigned)rep.sig, (unsigned)rep.rx_len);
 }
 
 const vesc_id_t *vesc_id_get_stored(void) { return &s_stored; }
@@ -516,18 +638,14 @@ const vesc_id_t *vesc_id_get_stored(void) { return &s_stored; }
 void vesc_id_bind(void) { s_do_bind = true; }   // безпечно з будь-якого контексту
 
 bool vesc_id_bind_sync(uint32_t timeout_ms) {
+    uint32_t target = s_bind_seq + 1;
     s_do_bind = true;
     uint32_t elapsed = 0;
-    while (s_do_bind && elapsed < timeout_ms) {
+    while (s_bind_seq < target && elapsed < timeout_ms) {
         vTaskDelay(pdMS_TO_TICKS(50));
         elapsed += 50;
     }
-    // Чекаємо завершення операції запису
-    while (elapsed < timeout_ms && !s_stored.valid && !s_id.valid) {
-        vTaskDelay(pdMS_TO_TICKS(50));
-        elapsed += 50;
-    }
-    return s_stored.valid;
+    return (s_bind_seq >= target && s_report.status == VESC_BIND_OK);
 }
 
 // ── Задача: на старті зчитати/звірити особу + підвантажити ліміти; далі — Bind ─
@@ -542,7 +660,7 @@ static void vesc_id_task(void *arg) {
             vesc_id_request(); 
             // Також можна одразу смикнути запит mcconf на старті, якщо треба
             vTaskDelay(pdMS_TO_TICKS(100));
-            if (mcconf_fetch()) {
+            if (mcconf_fetch(NULL)) {
                 //ESP_LOGI(TAG, "=== ДАМП MCCONF ПРИ СТАРТІ КОНТРОЛЕРА ===");
                 //vesc_dump_current_mcconf(); //додала дамп MCCONF при старті для дебагу, прибрати при необхідності
             }

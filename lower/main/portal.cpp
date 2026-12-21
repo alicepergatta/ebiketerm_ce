@@ -307,6 +307,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<a class='btn' href='/screen'>Екран дисплея</a>"
         "<a class='btn' href='/logs'>Логи на SD</a>"
         "<a class='btn' href='/pas'>Осцилограф PAS</a>"
+        "<a class='btn' href='/vesc'>Діагностика VESC</a>"
         "<a class='btn pri' href='/ota'>Оновлення прошивки (OTA)</a>",
         live.voltage, (unsigned)live.battery_percent,
         live.odo_km, live.trip_km, live.trip_wh,
@@ -549,6 +550,224 @@ static esp_err_t save_post(httpd_req_t *req)
 }
 
 // POST /act — фара / скидання trip
+static esp_err_t vesc_page_get(httpd_req_t *req);
+
+static void vesc_send_hex_chunks(httpd_req_t *req, const uint8_t *buf, int len)
+{
+    char line[80];
+    for (int r = 0; r < len; r += 16) {
+        int p = snprintf(line, sizeof(line), "%04X: ", r);
+        for (int c = 0; c < 16 && r + c < len; c++) {
+            p += snprintf(line + p, sizeof(line) - p, "%02X ", buf[r + c]);
+        }
+        line[p++] = '\n';
+        line[p] = '\0';
+        httpd_resp_sendstr_chunk(req, line);
+    }
+}
+
+static void vesc_send_dump_text_chunks(httpd_req_t *req)
+{
+    const vesc_bind_report_t *rep = vesc_id_get_report();
+    const vesc_id_t *id = vesc_id_get();
+    const vesc_id_t *st = vesc_id_get_stored();
+    const vesc_mcconf_t *mc = vesc_mcconf_get_live();
+    char hdr[512];
+
+    char uuid_hex[40] = "none";
+    const vesc_id_t *u = id->valid ? id : (st->valid ? st : NULL);
+    if (u) {
+        int p = 0;
+        for (int i = 0; i < 12; i++) {
+            p += snprintf(uuid_hex + p, sizeof(uuid_hex) - p, "%02X%s", u->uuid[i], (i == 11) ? "" : ":");
+        }
+    }
+
+    snprintf(hdr, sizeof(hdr),
+        "# ebiketerm VESC diagnostic report\n"
+        "build=%s\n"
+        "status=%s\n"
+        "can_online=%d fw_ok=%d mcconf_rx=%d crc_ok=%d sig_ok=%d\n"
+        "attempts_fw=%u attempts_mc=%u\n"
+        "nvs_saved_id=%d nvs_saved_lim=%d\n"
+        "fw=%u.%02u hw=%s uuid=%s\n"
+        "rx_len=%u crc_rx=0x%04X crc_calc=0x%04X sig=0x%08X\n"
+        "unknown_cmd=%u unknown_len=%u\n",
+        EBT_BUILD_STR,
+        vesc_bind_status_str(rep->status),
+        (int)rep->can_online, (int)rep->fw_ok, (int)rep->mcconf_rx, (int)rep->crc_ok, (int)rep->sig_ok,
+        (unsigned)rep->attempts_fw, (unsigned)rep->attempts_mc,
+        (int)rep->nvs_saved_id, (int)rep->nvs_saved_lim,
+        u ? (unsigned)u->fw_major : 0u, u ? (unsigned)u->fw_minor : 0u,
+        (u && u->hw_name[0]) ? u->hw_name : "unknown", uuid_hex,
+        (unsigned)rep->rx_len, (unsigned)rep->crc_rx, (unsigned)rep->crc_calc, (unsigned)rep->sig,
+        (unsigned)rep->unknown_cmd, (unsigned)rep->unknown_len);
+    httpd_resp_sendstr_chunk(req, hdr);
+
+    if (mc && mc->valid) {
+        snprintf(hdr, sizeof(hdr),
+            "limits_valid=1 motor_max=%.1fA motor_min=%.1fA abs=%.1fA batt_max=%.1fA batt_min=%.1fA "
+            "erpm_max=%.0f duty_max=%.3f vin=%.1f..%.1fV cut=%.1f..%.1fV fw=%.1fA@%.2f\n",
+            mc->current_max, mc->current_min, mc->abs_current_max, mc->in_current_max, mc->in_current_min,
+            mc->max_erpm, mc->max_duty, mc->min_vin, mc->max_vin, mc->batt_cut_start, mc->batt_cut_end,
+            mc->fw_current_max, mc->fw_duty_start);
+        httpd_resp_sendstr_chunk(req, hdr);
+    }
+
+    const uint8_t *fw_buf = NULL;
+    int fw_len = vesc_id_get_fw_raw(&fw_buf);
+    if (fw_buf && fw_len > 0) {
+        snprintf(hdr, sizeof(hdr), "\n[COMM_FW_VERSION len=%d]\n", fw_len);
+        httpd_resp_sendstr_chunk(req, hdr);
+        vesc_send_hex_chunks(req, fw_buf, fw_len);
+    }
+
+    const uint8_t *mc_buf = NULL;
+    int mc_len = vesc_id_get_mcconf_raw(&mc_buf);
+    if (mc_buf && mc_len > 0) {
+        snprintf(hdr, sizeof(hdr), "\n[COMM_GET_MCCONF len=%d (incl. cmd byte 0x%02X)]\n", mc_len, mc_buf[0]);
+        httpd_resp_sendstr_chunk(req, hdr);
+        vesc_send_hex_chunks(req, mc_buf, mc_len);
+    } else {
+        httpd_resp_sendstr_chunk(req, "\n[COMM_GET_MCCONF: empty — no packet received]\n");
+    }
+}
+
+static esp_err_t api_vesc_dump_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"vesc_diag_report.txt\"");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    vesc_send_dump_text_chunks(req);
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
+static esp_err_t vesc_page_get(httpd_req_t *req)
+{
+    const vesc_bind_report_t *rep = vesc_id_get_report();
+    const vesc_id_t *id = vesc_id_get();
+    const vesc_id_t *st = vesc_id_get_stored();
+    const vesc_mcconf_t *mc = vesc_mcconf_get_live();
+    if (!mc->valid) mc = vesc_mcconf_get();
+
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
+
+    char b[1280];
+    const char *banner_cls = "warn";
+    const char *banner_txt = "Ще не запускався VESC Bind у цій сесії. Натисни кнопку нижче.";
+    const char *hint = "";
+    switch (rep->status) {
+        case VESC_BIND_OK:
+            banner_cls = "ok";
+            banner_txt = "VESC Bind: OK — контролер розпізнано, ліміти розібрано й збережено в NVS.";
+            break;
+        case VESC_BIND_OFFLINE:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: VESC не на зв'язку по CAN (немає heartbeat).";
+            hint = "Перевір: живлення VESC, 500 кбіт/с, CAN_H/CAN_L, термінацію 120 Ом (Lower + VESC), VESC_NODE_ID.";
+            break;
+        case VESC_BIND_NO_FW_RESP:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: VESC шле heartbeat, але не відповів на COMM_FW_VERSION.";
+            hint = "Перевір VESC_OWN_CAN_ID (чи не збігається з ID VESC) і чи ввімкнені CAN status/commands у VESC Tool.";
+            break;
+        case VESC_BIND_MCCONF_TIMEOUT:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: FW отримано, але COMM_GET_MCCONF не прийшов (таймаут).";
+            hint = "Перевір стабільність CAN-шини (перешкоди/швидкість/довжина) і повтори Bind.";
+            break;
+        case VESC_BIND_MCCONF_CRC:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: COMM_GET_MCCONF прийшов, але CRC не зійшовся.";
+            hint = "Можлива втрата кадрів на шині. Нижче збережено останній сирий HEX-дамп пакета.";
+            break;
+        case VESC_BIND_UNKNOWN_SIG:
+            banner_cls = "bad";
+            banner_txt = "УВАГА: пакет mcconf отримано цілим (CRC OK), але сигнатура прошивки VESC НЕВІДОМА.";
+            hint = "Скопіюй або завантаж HEX-дамп нижче й прикріпи до GitHub Issue — за ним додається підтримка твоєї версії VESC FW.";
+            break;
+        case VESC_BIND_NVS_FAIL:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: не вдалося записати дані VESC у NVS.";
+            break;
+        default:
+            break;
+    }
+
+    snprintf(b, sizeof(b),
+        "<h1>Діагностика VESC</h1>"
+        "<div class='%s'><b>%s</b>%s%s%s</div>"
+        "<h2>Стан кроків (статус: %s)</h2><table>"
+        "<tr><td class='k'>1. CAN heartbeat</td><td>%s</td></tr>"
+        "<tr><td class='k'>2. COMM_FW_VERSION</td><td>%s (спроб: %u)</td></tr>"
+        "<tr><td class='k'>3. COMM_GET_MCCONF</td><td>%s (len=%u, спроб: %u)</td></tr>"
+        "<tr><td class='k'>4. CRC16</td><td>%s (rx=0x%04X / calc=0x%04X)</td></tr>"
+        "<tr><td class='k'>5. Signature</td><td>%s (0x%08X)</td></tr>"
+        "<tr><td class='k'>6. NVS</td><td>ID=%s · Ліміти=%s</td></tr>"
+        "</table>",
+        banner_cls, banner_txt, hint[0] ? "<br><small>" : "", hint, hint[0] ? "</small>" : "",
+        vesc_bind_status_str(rep->status),
+        vesc_online() ? "ONLINE" : (rep->can_online ? "був OK" : "OFFLINE"),
+        rep->fw_ok ? "OK" : (id->valid ? "OK (з опитування)" : "—"), (unsigned)rep->attempts_fw,
+        rep->mcconf_rx ? "отримано" : "—", (unsigned)rep->rx_len, (unsigned)rep->attempts_mc,
+        rep->mcconf_rx ? (rep->crc_ok ? "OK" : "MISMATCH") : "—",
+        (unsigned)rep->crc_rx, (unsigned)rep->crc_calc,
+        rep->sig ? (rep->sig_ok ? "відома" : "НЕВІДОМА") : "—", (unsigned)rep->sig,
+        rep->nvs_saved_id ? "OK" : (st->valid ? "стара" : "—"),
+        rep->nvs_saved_lim ? "OK" : (mc->valid ? "старі" : "—"));
+    httpd_resp_sendstr_chunk(req, b);
+
+    const vesc_id_t *u = id->valid ? id : (st->valid ? st : NULL);
+    if (u) {
+        char uuid_hex[40] = {};
+        int p = 0;
+        for (int i = 0; i < 12; i++) {
+            p += snprintf(uuid_hex + p, sizeof(uuid_hex) - p, "%02X%s", u->uuid[i], (i == 11) ? "" : ":");
+        }
+        snprintf(b, sizeof(b),
+            "<h2>Контролер VESC</h2><table>"
+            "<tr><td class='k'>Прошивка (FW)</td><td>%u.%02u</td></tr>"
+            "<tr><td class='k'>Залізо (HW)</td><td>%s</td></tr>"
+            "<tr><td class='k'>UUID</td><td>%s</td></tr></table>",
+            (unsigned)u->fw_major, (unsigned)u->fw_minor,
+            u->hw_name[0] ? u->hw_name : "—", uuid_hex);
+        httpd_resp_sendstr_chunk(req, b);
+    }
+
+    if (mc && mc->valid) {
+        snprintf(b, sizeof(b),
+            "<h2>Зчитані ліміти (sig 0x%08X)</h2><table>"
+            "<tr><td class='k'>Мотор (тяга / гальмо)</td><td>%.1f A / %.1f A (abs %.1f A)</td></tr>"
+            "<tr><td class='k'>Батарея (розряд / рекуп.)</td><td>%.1f A / %.1f A</td></tr>"
+            "<tr><td class='k'>ERPM / Max duty</td><td>%.0f / %.3f</td></tr>"
+            "<tr><td class='k'>Напруга / відсічка</td><td>%.1f–%.1f V (cut %.1f–%.1f V)</td></tr>"
+            "<tr><td class='k'>Field Weakening</td><td>%.1f A @ %.2f duty</td></tr></table>",
+            (unsigned)mc->signature,
+            mc->current_max, mc->current_min, mc->abs_current_max,
+            mc->in_current_max, mc->in_current_min,
+            mc->max_erpm, mc->max_duty,
+            mc->min_vin, mc->max_vin, mc->batt_cut_start, mc->batt_cut_end,
+            mc->fw_current_max, mc->fw_duty_start);
+        httpd_resp_sendstr_chunk(req, b);
+    }
+
+    httpd_resp_sendstr_chunk(req,
+        "<h2>Дії</h2>"
+        "<form method='POST' action='/act'><button class='pri' name='do' value='bind'>Запустити VESC Bind</button></form>"
+        "<button class='sec' type='button' onclick=\"navigator.clipboard.writeText(document.getElementById('vdump').textContent).then(function(){alert('Скопійовано!');});\">Копіювати звіт + HEX</button>"
+        "<a class='btn sec' href='/api/vesc/dump.txt'>Завантажити vesc_diag_report.txt</a>"
+        "<a class='btn sec' href='/'>← Назад на головну</a>"
+        "<h2>Сирий звіт + HEX-дамп</h2>"
+        "<pre id='vdump' style='background:#0b0b0b;border:1px solid #2a2a2a;border-radius:6px;padding:10px;font-size:11px;overflow-x:auto;color:#bfe'>");
+    vesc_send_dump_text_chunks(req);
+    httpd_resp_sendstr_chunk(req, "</pre></body></html>");
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
 static esp_err_t act_post(httpd_req_t *req)
 {
     char body[128];
@@ -569,10 +788,10 @@ static esp_err_t act_post(httpd_req_t *req)
         ESP_LOGI(TAG, "trip скинуто");
         return send_page(req, "Trip скинуто.");
     }
-        if (strcmp(what, "bind") == 0) {
-        vesc_id_bind(); //bind через вебморду
-        ESP_LOGI(TAG, "VESC bind started");
-        return send_page(req, "Bind started.");
+    if (strcmp(what, "bind") == 0) {
+        ESP_LOGI(TAG, "VESC bind started via web portal");
+        vesc_id_bind_sync(5000);
+        return vesc_page_get(req);
     }
     if (strcmp(what, "gpssync") == 0) {
         RtcTime utc = {}; bool fix = false;
@@ -1766,6 +1985,8 @@ static void httpd_up(void)
     httpd_uri_t u_api_pas  = { .uri = "/api/pas",       .method = HTTP_GET,  .handler = api_pas_get,        .user_ctx = NULL };
     httpd_uri_t u_pas_csv  = { .uri = "/api/pas.csv",   .method = HTTP_GET,  .handler = api_pas_csv_get,    .user_ctx = NULL };
     httpd_uri_t u_pas_clr  = { .uri = "/api/pas/clear", .method = HTTP_POST, .handler = api_pas_clear_post, .user_ctx = NULL };
+    httpd_uri_t u_vesc     = { .uri = "/vesc",          .method = HTTP_GET,  .handler = vesc_page_get,      .user_ctx = NULL };
+    httpd_uri_t u_vesc_dmp = { .uri = "/api/vesc/dump.txt", .method = HTTP_GET, .handler = api_vesc_dump_get, .user_ctx = NULL };
 
     httpd_uri_t u_ota        = { .uri = "/ota",         .method = HTTP_GET,  .handler = ota_get,         .user_ctx = NULL };
     httpd_uri_t u_ota_low    = { .uri = "/ota/lower",   .method = HTTP_POST, .handler = ota_lower_post,   .user_ctx = NULL };
@@ -1796,6 +2017,8 @@ static void httpd_up(void)
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_api_pas));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_pas_csv));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_pas_clr));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_vesc));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_vesc_dmp));
 
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_ota));
     ESP_ERROR_CHECK(httpd_register_uri_handler(s_httpd, &u_ota_low));
