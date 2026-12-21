@@ -131,12 +131,25 @@ static inline void ebt_dash_motor_unpack(const uint8_t b[8], ebt_dash_motor_t *m
 }
 
 // ---- 0x104 DASH_INDIC ----
-typedef struct { uint8_t ind; uint8_t pas_level; uint8_t fault_code; uint8_t link; } ebt_dash_indic_t;
+typedef struct {
+    uint8_t  ind;
+    uint8_t  pas_level;
+    uint8_t  fault_code;
+    uint8_t  link;
+    uint8_t  bb_active;   // b[4]: 0/1 — Blackbox 25 Гц запис активний на Lower
+    uint16_t bb_rem_s;    // b[5..6]: залишок часу Blackbox, с (0..600)
+} ebt_dash_indic_t;
 static inline void ebt_dash_indic_pack(uint8_t b[8], const ebt_dash_indic_t *m){
-    b[0]=m->ind; b[1]=m->pas_level; b[2]=m->fault_code; b[3]=m->link; b[4]=b[5]=b[6]=b[7]=0;
+    b[0]=m->ind; b[1]=m->pas_level; b[2]=m->fault_code; b[3]=m->link;
+    b[4]=m->bb_active;
+    b[5]=(uint8_t)(m->bb_rem_s & 0xFFu);
+    b[6]=(uint8_t)((m->bb_rem_s >> 8) & 0xFFu);
+    b[7]=0;
 }
 static inline void ebt_dash_indic_unpack(const uint8_t b[8], ebt_dash_indic_t *m){
     m->ind=b[0]; m->pas_level=b[1]; m->fault_code=b[2]; m->link=b[3];
+    m->bb_active=b[4];
+    m->bb_rem_s=(uint16_t)b[5] | ((uint16_t)b[6] << 8);
 }
 
 // ---- 0x107 LOWER_VER / 0x207 SCREEN_VER ----
@@ -316,6 +329,7 @@ static inline void ebt_user_cmd_unpack(const uint8_t b[8], ebt_user_cmd_msg_t *m
 #define EBT_SET_RTC_EPOCH        24  // val: uint32_t Unix UTC seconds (BLE синхронізація RTC з телефона)
 #define EBT_SET_WIFI_STA_KEEP    25  // val: 0/1 (Dev: зберігати Wi-Fi STA увімкненим після ребуту)
 #define EBT_SET_REVERSE_EN       26  // val: 0/1 (дозвіл режиму заднього ходу MODE_R)
+#define EBT_SET_BLACKBOX_REC     27  // val: 0=STOP, 1..600=START Blackbox запис (секунди, макс 10 хв)
 
 typedef struct { uint8_t key; uint32_t val; } ebt_settings_wr_t;
 static inline void ebt_settings_wr_pack(uint8_t b[8], const ebt_settings_wr_t *m){

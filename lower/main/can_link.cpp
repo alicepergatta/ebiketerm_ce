@@ -783,6 +783,15 @@ static void rx_task(void *arg)
                         ble_server_set_enabled(sw.val != 0);
                         notify_ble = true;
                     }
+                    else if (sw.key == EBT_SET_BLACKBOX_REC) {
+                        if (sw.val == 0) {
+                            sd_bb_stop();
+                            ESP_LOGI(TAG, "Blackbox STOP via CAN");
+                        } else {
+                            bool ok = sd_bb_start(sw.val);
+                            ESP_LOGI(TAG, "Blackbox START via CAN (%u s) -> %s", (unsigned)sw.val, ok ? "OK" : "FAIL");
+                        }
+                    }
                     else if (sw.key == EBT_SET_ENV_SRC) {
                         uint8_t src = (sw.val <= EBT_ENV_SRC_MEAN) ? (uint8_t)sw.val : EBT_ENV_SRC_AUTO;
                         if (src != EbikeData::instance().getEnvSource()) {

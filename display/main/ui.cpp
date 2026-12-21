@@ -98,6 +98,7 @@ static void blackbox_refresh(void);    // forward
 static bool s_bb_rec_active = false;
 static int  s_bb_dur_min    = 5;       // 1..10 хв (макс 10 хв)
 static int64_t s_bb_end_ms  = 0;
+static int64_t s_bb_local_ms = 0; // анти-гонка 600 мс після локального кліку START/STOP
 static void calib_refresh(void);       // forward
 static void calib_nav(uint8_t id, uint8_t event); // forward
 static void selftest_refresh(void);    // forward
@@ -881,20 +882,35 @@ static void ui_tick_cb(lv_timer_t *t)
         }
     }
     // ── Blackbox таймер + блимаюче червоне коло REC у статус-барі ──
-    if (s_bb_rec_active) {
+    // Синхронізуємо з авторитетним станом Lower @ 10 Гц (600 мс анти-гонка після кліку MODE)
+    {
         int64_t now_bb_ms = esp_timer_get_time() / 1000;
-        if (now_bb_ms >= s_bb_end_ms) {
-            s_bb_rec_active = false;
-            if (ic_bb_rec) show(ic_bb_rec, false);
-            if (s_screen == 4) dev_refresh();
-            if (s_screen == 8) blackbox_refresh();
-        } else if (ic_bb_rec) {
-            show(ic_bb_rec, true);
-            bool blink_on = ((now_bb_ms / 500) % 2) == 0;
-            lv_obj_set_style_bg_opa(ic_bb_rec, blink_on ? LV_OPA_COVER : LV_OPA_20, 0);
+        if (online && rx.indic_seen && (now_bb_ms - s_bb_local_ms > 600)) {
+            if (rx.bb_active != s_bb_rec_active) {
+                s_bb_rec_active = rx.bb_active;
+                if (s_bb_rec_active) {
+                    s_bb_end_ms = now_bb_ms + (int64_t)rx.bb_rem_s * 1000LL;
+                }
+                if (s_screen == 4) dev_refresh();
+                if (s_screen == 8) blackbox_refresh();
+            } else if (s_bb_rec_active && rx.bb_rem_s > 0) {
+                s_bb_end_ms = now_bb_ms + (int64_t)rx.bb_rem_s * 1000LL;
+            }
         }
-    } else if (ic_bb_rec) {
-        show(ic_bb_rec, false);
+        if (s_bb_rec_active) {
+            if (now_bb_ms >= s_bb_end_ms) {
+                s_bb_rec_active = false;
+                if (ic_bb_rec) show(ic_bb_rec, false);
+                if (s_screen == 4) dev_refresh();
+                if (s_screen == 8) blackbox_refresh();
+            } else if (ic_bb_rec) {
+                show(ic_bb_rec, true);
+                bool blink_on = ((now_bb_ms / 500) % 2) == 0;
+                lv_obj_set_style_bg_opa(ic_bb_rec, blink_on ? LV_OPA_COVER : LV_OPA_20, 0);
+            }
+        } else if (ic_bb_rec) {
+            show(ic_bb_rec, false);
+        }
     }
 
     show(ic_vesc_bt, online && (rx.vesc_bt_on || dev_mock_statbar_all()));    // VESC BT фактично увімкнено (літера V)
@@ -1596,12 +1612,20 @@ static void blackbox_nav(uint8_t id, uint8_t event)
     } else if (id == EBT_BTN_MINUS && !s_bb_rec_active) {
         if (s_bb_dur_min > 1) s_bb_dur_min--;
     } else if (id == EBT_BTN_MODE) {
+        uint8_t buf[8];
+        ebt_settings_wr_t sw = {};
+        sw.key = (uint8_t)EBT_SET_BLACKBOX_REC;
+        s_bb_local_ms = esp_timer_get_time() / 1000;
         if (s_bb_rec_active) {
             s_bb_rec_active = false;
+            sw.val = 0;
         } else {
             s_bb_rec_active = true;
-            s_bb_end_ms = (esp_timer_get_time() / 1000) + (int64_t)s_bb_dur_min * 60000LL;
+            sw.val = (uint32_t)(s_bb_dur_min * 60);
+            s_bb_end_ms = s_bb_local_ms + (int64_t)sw.val * 1000LL;
         }
+        ebt_settings_wr_pack(buf, &sw);
+        can_send_std(EBT_ID_SETTINGS_WR, buf);
     }
     blackbox_refresh();
 }

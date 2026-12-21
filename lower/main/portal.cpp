@@ -2009,7 +2009,7 @@ static void httpd_up(void)
     cfg.core_id           = 0;      // HTTP — на CORE 0, подалі від тяги (CORE 1)
     cfg.lru_purge_enable  = true;
     cfg.max_open_sockets  = 7;      // узгоджено з LWIP_MAX_SOCKETS (16)
-    cfg.stack_size        = 8192;   // сторінка збирається на стеку (таблиця режимів)
+    cfg.stack_size        = 10240;  // сторінка збирається на стеку (з запасом проти низів 768 Б)
     cfg.recv_wait_timeout = 10;     // 10 сек (достатньо для запитів і не зависає сокет)
     cfg.send_wait_timeout = 10;
     cfg.max_uri_handlers  = 32;     // з запасом під проби, live telemetry, OTA, /screen та /api/sys

@@ -24,12 +24,27 @@
 #include "can_link.h"
 #include "ebt_enums.h"
 #include "ble_server.h"
+#include "speed_sensor.h"
+#include "pas_sensor.h"
+#include "bmi160.h"
 
 static const char *TAG = "SD";
 
 #define SD_MOUNT        "/sdcard"
 #define SD_ROTATE_BYTES (256 * 1024)        // 256 КіБ -> новий файл
 #define SD_CSV_HEADER   "time,gps_fix,lat,lon,speed,voltage,current,power,erpm,t_fet,t_mot,t_amb_lwr,press_lwr,hum_lwr,wh,soc,mode,lux,t_amb_disp,press_disp,hum_disp,uptime_lwr_s,uptime_disp_s,rst_lwr,rst_disp\n"
+#define BB_CSV_HEADER   "t_ms,speed,sens_spd,v,i,p,erpm,duty,mode,brake,thr_pct,brk_pct,t_fet,t_mot,pas_act,pas_dir,pas_rpm,ax,ay,az,gx,gy,gz\n"
+#define BB_MAX_SEC      600u
+#define BB_MAX_BYTES    (8u * 1024u * 1024u)
+
+static volatile bool     s_bb_active = false;
+static volatile int64_t  s_bb_start_us = 0;
+static volatile int64_t  s_bb_end_us   = 0;
+static volatile uint32_t s_bb_rows     = 0;
+static FILE             *s_bb_file     = NULL;
+static size_t            s_bb_bytes    = 0;
+static char              s_bb_path[64] = "";
+static void              bb_close_locked(void);
 
 static sdmmc_card_t *s_card    = NULL;
 static volatile bool s_mounted = false;
@@ -266,6 +281,7 @@ void sd_log_flush(void) {
 // Чисте закриття файлу (викликати в послідовності shutdown ПЕРЕД скиданням живлення).
 void sd_log_close(void) {
     if (!sd_lock(1000)) return;
+    bb_close_locked();
     if (s_file) {
         fflush(s_file);
         fsync(fileno(s_file));
@@ -312,11 +328,151 @@ uint64_t sd_free_bytes(void) {
 // lat/lon поки не пишемо (нема джерела координат у спільному доступі) — додамо,
 // коли винесемо координати з gps.cpp у геттер.
 // ─────────────────────────────────────────────────────────────────────────────
+bool sd_bb_is_active(void) {
+    if (!s_bb_active) return false;
+    return esp_timer_get_time() < s_bb_end_us;
+}
+
+uint16_t sd_bb_remaining_s(void) {
+    if (!s_bb_active) return 0;
+    int64_t rem_us = s_bb_end_us - esp_timer_get_time();
+    if (rem_us <= 0) return 0;
+    uint32_t rem_s = (uint32_t)((rem_us + 999999LL) / 1000000LL);
+    return (rem_s > BB_MAX_SEC) ? (uint16_t)BB_MAX_SEC : (uint16_t)rem_s;
+}
+
+uint32_t sd_bb_rows(void) { return s_bb_rows; }
+
+static void bb_close_locked(void) {
+    if (s_bb_file) {
+        fflush(s_bb_file);
+        fsync(fileno(s_bb_file));
+        fclose(s_bb_file);
+        s_bb_file = NULL;
+        ESP_LOGI(TAG, "Blackbox закрито: %s (%lu рядків, %u Б)",
+                 s_bb_path, (unsigned long)s_bb_rows, (unsigned)s_bb_bytes);
+    }
+    s_bb_active = false;
+    s_bb_end_us = 0;
+    s_bb_path[0] = '\0';
+}
+
+void sd_bb_stop(void) {
+    if (!sd_lock(500)) {
+        s_bb_active = false;
+        return;
+    }
+    bb_close_locked();
+    sd_unlock();
+}
+
+bool sd_bb_start(uint32_t duration_s) {
+    if (!s_mounted || s_paused) {
+        ESP_LOGW(TAG, "Blackbox: SD не змонтована або лог на паузі");
+        return false;
+    }
+    if (duration_s == 0) {
+        sd_bb_stop();
+        return false;
+    }
+    if (duration_s > BB_MAX_SEC) duration_s = BB_MAX_SEC;
+
+    if (!sd_lock(500)) return false;
+    bb_close_locked();
+
+    // Підчищаємо місце якщо < 16 МБ
+    for (int i = 0; i < 4 && sd_free_bytes() < 16ULL * 1024ULL * 1024ULL; i++) {
+        if (!sd_prune_oldest_log()) break;
+    }
+
+    RtcTime t = {};
+    bool have = rtc_get_cached(&t);
+    if (!have) have = rtc_read(&t);
+    if (have) {
+        snprintf(s_bb_path, sizeof(s_bb_path), "%s/bb_20%02u%02u%02u_%02u%02u%02u.csv",
+                 SD_MOUNT, t.year, t.month, t.date, t.hour, t.min, t.sec);
+    } else {
+        snprintf(s_bb_path, sizeof(s_bb_path), "%s/bb_%lu.csv",
+                 SD_MOUNT, (unsigned long)(esp_timer_get_time() / 1000000ULL));
+    }
+
+    s_bb_file = fopen(s_bb_path, "w");
+    if (!s_bb_file) {
+        ESP_LOGE(TAG, "Blackbox: не вдалося відкрити %s (errno=%d)", s_bb_path, errno);
+        s_bb_path[0] = '\0';
+        sd_unlock();
+        return false;
+    }
+    fputs(BB_CSV_HEADER, s_bb_file);
+    s_bb_bytes = strlen(BB_CSV_HEADER);
+    s_bb_rows  = 0;
+    int64_t now_us = esp_timer_get_time();
+    s_bb_start_us = now_us;
+    s_bb_end_us   = now_us + (int64_t)duration_s * 1000000LL;
+    s_bb_active   = true;
+    ESP_LOGI(TAG, "Blackbox START: %s (%lu s @ 25 Hz)", s_bb_path, (unsigned long)duration_s);
+    sd_unlock();
+    return true;
+}
+
+static void sd_bb_write_sample(void) {
+    if (!s_bb_active) return;
+    int64_t now_us = esp_timer_get_time();
+    if (now_us >= s_bb_end_us || s_bb_bytes >= BB_MAX_BYTES) {
+        sd_bb_stop();
+        return;
+    }
+    EbikeLive d = EbikeData::instance().getLiveData();
+    bmi160_data_t imu = {};
+    bmi160_get_data(&imu);
+    PasDiag pd = PasSensor::instance().getDiag();
+    uint32_t t_ms = (uint32_t)((now_us - s_bb_start_us) / 1000LL);
+    float thr_pct = (float)lower_throttle_permille() * 0.1f;
+    float brk_pct = (float)lower_brake_permille() * 0.1f;
+
+    char line[256];
+    int n = snprintf(line, sizeof(line),
+        "%lu,%.1f,%.1f,%.2f,%.2f,%.0f,%.0f,%.3f,%u,%d,%.1f,%.1f,%.1f,%.1f,%d,%d,%.1f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f\n",
+        (unsigned long)t_ms,
+        d.speed_kmh, SpeedSensor::instance().getSpeedKmh(),
+        d.voltage, d.current, d.power, d.erpm, d.duty,
+        (unsigned)d.current_mode, stoplight_is_on() ? 1 : 0,
+        thr_pct, brk_pct,
+        d.temp_mosfet, d.temp_motor,
+        pd.active ? 1 : 0, (int)pd.dir, pd.cadence_rpm,
+        imu.ax, imu.ay, imu.az, imu.gx, imu.gy, imu.gz);
+    if (n <= 0) return;
+
+    if (!sd_lock(100)) return;
+    if (s_bb_file && s_bb_active) {
+        size_t w = fwrite(line, 1, (size_t)n, s_bb_file);
+        if (w == (size_t)n) {
+            s_bb_bytes += w;
+            s_bb_rows = s_bb_rows + 1;
+            if ((s_bb_rows % 25) == 0) {
+                fflush(s_bb_file);
+                fsync(fileno(s_bb_file));
+            }
+        } else {
+            ESP_LOGE(TAG, "Blackbox write err -> auto-stop");
+            bb_close_locked();
+        }
+    }
+    sd_unlock();
+}
+
 static void sd_log_task(void *arg) {
     char row[384];
+    int64_t last_1hz_us = 0;
     while (true) {
         if (s_mounted && !s_paused) {   // портал живий -> не збираємо й не пишемо
-            RtcTime t = {};
+            if (s_bb_active) {
+                sd_bb_write_sample();
+            }
+            int64_t now_us = esp_timer_get_time();
+            if (now_us - last_1hz_us >= 1000000LL) {
+                last_1hz_us = now_us;
+                RtcTime t = {};
             bool have = rtc_get_cached(&t);
             if (!have) have = rtc_read(&t);
             EbikeLive d = EbikeData::instance().getLiveData();
@@ -371,8 +527,9 @@ static void sd_log_task(void *arg) {
 
             sd_log_write(row);
             sd_log_flush();                 // ~1 раз/сек -> макс. втрата = 1 рядок
+            }
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(s_bb_active ? 40 : 1000));
     }
 }
 
