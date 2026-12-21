@@ -1,6 +1,6 @@
 **ENG** | [УКР](README.md)
 
-# ebiketerm — Dual-Board CAN Dashboard & VCU System for VESC E-Bikes and E-Scooters
+# ebiketerm — Dual-Board CAN Dashboard & VCU System for VESC-based E-Bikes and E-Scooters
 
 Open-source (**Community Edition**) modular dual-board dashboard, Vehicle Control Unit (VCU), and Android Companion app for electric bicycles and scooters powered by a **VESC** controller over a **500 kbps CAN bus**.
 
