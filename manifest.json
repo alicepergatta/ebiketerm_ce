@@ -1,0 +1,39 @@
+{
+  "channel": "stable",
+  "commit": "d9d15d48bb7c",
+  "built_at_utc": "2026-12-21T23:45:54Z",
+  "lower": {
+    "version": "b183_20261221_2341",
+    "app": {
+      "file": "ebiketerm_lower.bin",
+      "size": 1440096,
+      "sha256": "870fa6e958b8123b023028ed203408119abd217149d0589dfea49ca3409152ed"
+    },
+    "merged": {
+      "file": "ebiketerm_lower_merged.bin",
+      "size": 1571168,
+      "sha256": "ce73b163ea573a5498c1183b08e149db666602c60c70787e4899ea865bc76cc6"
+    }
+  },
+  "display": {
+    "version": "b144_20261221_2343",
+    "app": {
+      "file": "ebiketerm_display.bin",
+      "size": 927552,
+      "sha256": "11803c95fa8c4a56353adcbaddda2ad63116c8b502c60757f0b4f23a9efbbc3b"
+    },
+    "merged": {
+      "file": "ebiketerm_display_merged.bin",
+      "size": 1058624,
+      "sha256": "9a862e53e2c2069171eba03cfb23eb8006e1d2dcd17bb304207e8e0b790b9f04"
+    }
+  },
+  "android": {
+    "version": "b2_20261221_2340",
+    "apk": {
+      "file": "ebiketerm_companion.apk",
+      "size": 15965347,
+      "sha256": "69f8a23dceb52bf48016f3fecbc9867b421bd4d307946f4768d7b25a524447ca"
+    }
+  }
+}
