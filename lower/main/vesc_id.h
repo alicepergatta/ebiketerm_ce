@@ -44,6 +44,7 @@ typedef enum {
     VESC_BIND_MCCONF_TIMEOUT, // FW отримано, але COMM_GET_MCCONF не прийшов
     VESC_BIND_MCCONF_CRC,     // COMM_GET_MCCONF прийшов, але CRC не зійшовся
     VESC_BIND_UNKNOWN_SIG,    // COMM_GET_MCCONF цілий (CRC OK), але signature невідома
+    VESC_BIND_MCCONF_TOO_LARGE, // відповідь VESC більша за буфер прийому
     VESC_BIND_NVS_FAIL,       // помилка запису в NVS
 } vesc_bind_status_t;
 

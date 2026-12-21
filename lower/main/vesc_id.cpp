@@ -21,10 +21,29 @@ static const char *TAG = "VESCID";
 #define KEY_VESC_ID   "vesc_id"      // прив'язана особа
 #define KEY_VESC_LIM  "vesc_lim"     // прив'язані ліміти (mcconf)
 
-// Відома розкладка mcconf для різних версій VESC FW:
-#define VESC_MCCONF_SIG_602  0x2E43A161u  // FW 6.02 (напр. Flipsky 75100 v2)
-#define VESC_MCCONF_SIG_605  0x3F829CF7u  // FW 6.05 (напр. Spintend Ubox Single)
-#define VESC_MCCONF_SIG      VESC_MCCONF_SIG_602
+// ── Єдина таблиця профілів mcconf (додавання 6.06 / 7.00 = 1 рядок) ─────────
+typedef struct {
+    uint32_t signature;
+    const char *fw_label;
+    bool     has_in_map_skip; // 2x f16 після l_in_current_min (6.05+)
+    bool     vin_is_f16;      // l_min/max_vin & batt_cut_* як f16*10 (6.05+)
+    bool     has_regen_cut;   // 2x f16 l_battery_regen_cut_* (6.05+)
+    bool     temp_is_u8;      // 4x u8 + f16 accel_dec замість 5x f16 (6.05+)
+    uint16_t fw_curr_off;     // офсет foc_fw_current_max від початку payload
+    uint16_t fw_duty_off;     // офсет foc_fw_duty_start від початку payload
+} vesc_mcconf_profile_t;
+
+static const vesc_mcconf_profile_t k_mcconf_profiles[] = {
+    { 0x2E43A161u, "6.02", false, false, false, false, 304, 308 }, // Flipsky 75100 v2 тощо
+    { 0x3F829CF7u, "6.05", true,  true,  true,  true,  306, 310 }, // Spintend Ubox Single тощо
+};
+
+static const vesc_mcconf_profile_t *vesc_mcconf_find_profile(uint32_t sig) {
+    for (size_t i = 0; i < sizeof(k_mcconf_profiles) / sizeof(k_mcconf_profiles[0]); i++) {
+        if (k_mcconf_profiles[i].signature == sig) return &k_mcconf_profiles[i];
+    }
+    return NULL;
+}
 
 static vesc_id_t     s_id        = {};   // жива особа (зчитана зараз)
 static vesc_id_t     s_stored    = {};   // прив'язана особа (NVS)
@@ -35,6 +54,7 @@ static uint8_t       s_buf[1024];        // буфер збирання бага
 static uint8_t       s_mcconf_raw[1024]; // окремий знімок mcconf (вкл. CRC bad / unknown sig для діагностики)
 static volatile int  s_mcconf_len = 0;   // >0 = mcconf отримано цілим (CRC ok)
 static volatile int  s_mcconf_last_len = 0;
+static volatile uint16_t s_mcconf_overflow_len = 0; // >0 якщо rxlen > sizeof(s_buf)
 static volatile uint16_t s_mcconf_last_crc_rx = 0;
 static volatile uint16_t s_mcconf_last_crc_calc = 0;
 static uint8_t       s_fw_raw[96];       // останній COMM_FW_VERSION пакет
@@ -161,17 +181,15 @@ bool vesc_set_field_weakening(float current, float duty_start) {
         return true;
     }
 
-    int off_curr = -1, off_duty = -1;
-    if (s_mc_live.signature == VESC_MCCONF_SIG_602) {
-        off_curr = 304;
-        off_duty = 308;
-    } else if (s_mc_live.signature == VESC_MCCONF_SIG_605) {
-        off_curr = 306;
-        off_duty = 310;
-    } else {
-        ESP_LOGE(TAG, "vesc_set_field_weakening: невідома signature 0x%08X", (unsigned)s_mc_live.signature);
+    // Fail-safe: ніколи не пишемо COMM_SET_MCCONF для невідомої сигнатури (захист від псування 6.06/7.00)
+    const vesc_mcconf_profile_t *prof = vesc_mcconf_find_profile(s_mc_live.signature);
+    if (!prof) {
+        ESP_LOGE(TAG, "vesc_set_field_weakening: signature 0x%08X невідома — запис COMM_SET_MCCONF заблоковано",
+                 (unsigned)s_mc_live.signature);
         return false;
     }
+    int off_curr = prof->fw_curr_off;
+    int off_duty = prof->fw_duty_off;
 
     if (s_mcconf_len < 1 + off_duty + 2) {
         ESP_LOGE(TAG, "vesc_set_field_weakening: mcconf len %d занадто малий", s_mcconf_len);
@@ -307,8 +325,9 @@ const char *vesc_bind_status_str(vesc_bind_status_t st) {
         case VESC_BIND_NO_FW_RESP:     return "NO_FW_RESPONSE";
         case VESC_BIND_MCCONF_TIMEOUT: return "MCCONF_TIMEOUT";
         case VESC_BIND_MCCONF_CRC:     return "MCCONF_CRC_MISMATCH";
-        case VESC_BIND_UNKNOWN_SIG:    return "UNKNOWN_SIGNATURE";
-        case VESC_BIND_NVS_FAIL:       return "NVS_ERROR";
+        case VESC_BIND_UNKNOWN_SIG:      return "UNKNOWN_SIGNATURE";
+        case VESC_BIND_MCCONF_TOO_LARGE: return "MCCONF_TOO_LARGE";
+        case VESC_BIND_NVS_FAIL:         return "NVS_ERROR";
         default:                       return "UNKNOWN";
     }
 }
@@ -343,7 +362,7 @@ void vesc_dump_current_mcconf(void) {
     }
 }
 
-// ── Розбір mcconf у s_mc_live (підтримка FW 6.02 та FW 6.05) ─────────────────
+// ── Розбір mcconf у s_mc_live через єдину таблицю k_mcconf_profiles ──────────
 static void vesc_mcconf_parse(const uint8_t *b, int len) {
     if (len < 80) { ESP_LOGW(TAG, "mcconf закороткий (%d)", len); return; }
     int sind = 0;
@@ -352,86 +371,58 @@ static void vesc_mcconf_parse(const uint8_t *b, int len) {
     vesc_mcconf_t m = {};
     m.signature = sig;
 
-    if (sig == VESC_MCCONF_SIG_602) {
-        // ── FW 6.02 (Flipsky 75100 v2 тощо, sig 0x2E43A161) ─────────────────
-        int ind = 8;                                        // після sig(4) + 4 mode-байти
-        m.current_max     = buf_get_f32_auto(b, &ind);      // l_current_max
-        m.current_min     = buf_get_f32_auto(b, &ind);      // l_current_min
-        m.in_current_max  = buf_get_f32_auto(b, &ind);      // l_in_current_max
-        m.in_current_min  = buf_get_f32_auto(b, &ind);      // l_in_current_min
-        m.abs_current_max = buf_get_f32_auto(b, &ind);      // l_abs_current_max (@24)
-        m.min_erpm        = buf_get_f32_auto(b, &ind);      // l_min_erpm (@28)
-        m.max_erpm        = buf_get_f32_auto(b, &ind);      // l_max_erpm (@32)
-        m.erpm_start      = buf_get_f16(b, 10000.0f, &ind); // l_erpm_start (f16, @36)
-        buf_get_f32_auto(b, &ind);                          // l_max_erpm_fbrake (пропуск, @38)
-        buf_get_f32_auto(b, &ind);                          // l_max_erpm_fbrake_cc (пропуск, @42)
-        m.min_vin         = buf_get_f32_auto(b, &ind);      // l_min_vin (f32auto, @46)
-        m.max_vin         = buf_get_f32_auto(b, &ind);      // l_max_vin (f32auto, @50)
-        m.batt_cut_start  = buf_get_f32_auto(b, &ind);      // l_battery_cut_start (f32auto, @54)
-        m.batt_cut_end    = buf_get_f32_auto(b, &ind);      // l_battery_cut_end (f32auto, @58)
-        ind += 1;                                           // bool l_slow_abs_current (@62)
-        ind += 2 * 5;                                       // 5xf16: temp fet/motor start/end + accel_dec (@63..@72)
-        buf_get_f16(b, 10000.0f, &ind);                     // l_min_duty (пропуск, @73)
-        m.max_duty        = buf_get_f16(b, 10000.0f, &ind); // l_max_duty (f16, @75)
-        m.watt_max        = buf_get_f32_auto(b, &ind);      // l_watt_max (@77)
-        m.watt_min        = buf_get_f32_auto(b, &ind);      // l_watt_min (@81)
-
-        // foc_fw_* — глибоко в секції FOC:
-        //   @304 foc_fw_current_max (f32auto), @308 foc_fw_duty_start (f16/10000).
-        if (len >= 310) {
-            int fi = 304;
-            m.fw_current_max = buf_get_f32_auto(b, &fi);
-            m.fw_duty_start  = buf_get_f16(b, 10000.0f, &fi);
-        }
-        m.valid = true;
-
-    } else if (sig == VESC_MCCONF_SIG_605) {
-        // ── FW 6.05 (Spintend Ubox Single тощо, sig 0x3F829CF7) ─────────────
-        int ind = 8;                                        // після sig(4) + 4 mode-байти
-        m.current_max     = buf_get_f32_auto(b, &ind);      // l_current_max (@8)
-        m.current_min     = buf_get_f32_auto(b, &ind);      // l_current_min (@12)
-        m.in_current_max  = buf_get_f32_auto(b, &ind);      // l_in_current_max (@16)
-        m.in_current_min  = buf_get_f32_auto(b, &ind);      // l_in_current_min (@20)
-        ind += 4;                                           // пропуск l_in_current_map_start/filter (2x f16, @24..@27)
-        m.abs_current_max = buf_get_f32_auto(b, &ind);      // l_abs_current_max (@28)
-        m.min_erpm        = buf_get_f32_auto(b, &ind);      // l_min_erpm (@32)
-        m.max_erpm        = buf_get_f32_auto(b, &ind);      // l_max_erpm (@36)
-        m.erpm_start      = buf_get_f16(b, 10000.0f, &ind); // l_erpm_start (f16, @40)
-        buf_get_f32_auto(b, &ind);                          // l_max_erpm_fbrake (пропуск, @42)
-        buf_get_f32_auto(b, &ind);                          // l_max_erpm_fbrake_cc (пропуск, @46)
-        m.min_vin         = buf_get_f16(b, 10.0f, &ind);    // l_min_vin (f16 scale 10, @50)
-        m.max_vin         = buf_get_f16(b, 10.0f, &ind);    // l_max_vin (f16 scale 10, @52)
-        m.batt_cut_start  = buf_get_f16(b, 10.0f, &ind);    // l_battery_cut_start (f16 scale 10, @54)
-        m.batt_cut_end    = buf_get_f16(b, 10.0f, &ind);    // l_battery_cut_end (f16 scale 10, @56)
-        ind += 4;                                           // пропуск l_battery_regen_cut_start/end (2x f16 scale 10, @58..@61)
-        ind += 1;                                           // bool l_slow_abs_current (@62)
-        ind += 4;                                           // 4x u8: temp fet/motor start/end (@63..@66)
-        ind += 2;                                           // f16: l_temp_accel_dec (@67..@68)
-        buf_get_f16(b, 10000.0f, &ind);                     // l_min_duty (пропуск, @69..@70)
-        m.max_duty        = buf_get_f16(b, 10000.0f, &ind); // l_max_duty (f16, @71..@72)
-        m.watt_max        = buf_get_f32_auto(b, &ind);      // l_watt_max (@73..@76)
-        m.watt_min        = buf_get_f32_auto(b, &ind);      // l_watt_min (@77..@80)
-
-        // foc_fw_* у 6.05: зсув @306 для foc_fw_current_max, @310 для foc_fw_duty_start
-        if (len >= 312) {
-            int fi = 306;
-            m.fw_current_max = buf_get_f32_auto(b, &fi);    // @306
-            m.fw_duty_start  = buf_get_f16(b, 10000.0f, &fi); // @310
-        }
-        m.valid = true;
-
-    } else {
+    const vesc_mcconf_profile_t *prof = vesc_mcconf_find_profile(sig);
+    if (!prof) {
         m.valid = false;
         s_mc_live.valid = false;
         s_mc_live.signature = sig;
-        ESP_LOGW(TAG, "mcconf signature 0x%08X НЕВІДОМА (очік. 6.02=0x%08X / 6.05=0x%08X) — значенням не довіряю.",
-                 (unsigned)sig, (unsigned)VESC_MCCONF_SIG_602, (unsigned)VESC_MCCONF_SIG_605);
+        ESP_LOGW(TAG, "mcconf signature 0x%08X НЕВІДОМА — запис FW заблоковано, значенням не довіряю.", (unsigned)sig);
         ESP_LOGW(TAG, "Друкую hex для перерозбору під нову прошивку:");
         vesc_mcconf_hexdump(b, len);
         return;
     }
 
+    int ind = 8;                                            // після sig(4) + 4 mode-байти
+    m.current_max     = buf_get_f32_auto(b, &ind);          // l_current_max
+    m.current_min     = buf_get_f32_auto(b, &ind);          // l_current_min
+    m.in_current_max  = buf_get_f32_auto(b, &ind);          // l_in_current_max
+    m.in_current_min  = buf_get_f32_auto(b, &ind);          // l_in_current_min
+    if (prof->has_in_map_skip) ind += 4;                    // l_in_current_map_start/filter (2x f16)
+    m.abs_current_max = buf_get_f32_auto(b, &ind);          // l_abs_current_max
+    m.min_erpm        = buf_get_f32_auto(b, &ind);          // l_min_erpm
+    m.max_erpm        = buf_get_f32_auto(b, &ind);          // l_max_erpm
+    m.erpm_start      = buf_get_f16(b, 10000.0f, &ind);     // l_erpm_start (f16)
+    buf_get_f32_auto(b, &ind);                              // l_max_erpm_fbrake
+    buf_get_f32_auto(b, &ind);                              // l_max_erpm_fbrake_cc
+    if (prof->vin_is_f16) {
+        m.min_vin        = buf_get_f16(b, 10.0f, &ind);
+        m.max_vin        = buf_get_f16(b, 10.0f, &ind);
+        m.batt_cut_start = buf_get_f16(b, 10.0f, &ind);
+        m.batt_cut_end   = buf_get_f16(b, 10.0f, &ind);
+    } else {
+        m.min_vin        = buf_get_f32_auto(b, &ind);
+        m.max_vin        = buf_get_f32_auto(b, &ind);
+        m.batt_cut_start = buf_get_f32_auto(b, &ind);
+        m.batt_cut_end   = buf_get_f32_auto(b, &ind);
+    }
+    if (prof->has_regen_cut) ind += 4;                      // l_battery_regen_cut_start/end (2x f16)
+    ind += 1;                                               // bool l_slow_abs_current
+    ind += prof->temp_is_u8 ? 6 : 10;                       // temp fet/mot start/end + accel_dec
+    buf_get_f16(b, 10000.0f, &ind);                         // l_min_duty
+    m.max_duty        = buf_get_f16(b, 10000.0f, &ind);     // l_max_duty
+    m.watt_max        = buf_get_f32_auto(b, &ind);          // l_watt_max
+    m.watt_min        = buf_get_f32_auto(b, &ind);          // l_watt_min
+
+    if (len >= (int)prof->fw_duty_off + 2) {
+        int fi = prof->fw_curr_off;
+        m.fw_current_max = buf_get_f32_auto(b, &fi);
+        fi = prof->fw_duty_off;
+        m.fw_duty_start  = buf_get_f16(b, 10000.0f, &fi);
+    }
+    m.valid = true;
+
     s_mc_live = m;
+    ESP_LOGI(TAG, "mcconf профіль FW %s (sig 0x%08X)", prof->fw_label, (unsigned)sig);
     vesc_mcconf_log(&m);
 }
 
@@ -450,7 +441,16 @@ void vesc_id_rx_frame(uint8_t packet, const uint8_t *d, int len) {
     } else if (packet == CAN_PACKET_PROCESS_RX_BUFFER) {
         if (len < 6) return;
         int rxlen = (d[2] << 8) | d[3];
-        if (rxlen <= 0 || rxlen > (int)sizeof(s_buf)) return;
+        if (rxlen <= 0) return;
+        if (rxlen > (int)sizeof(s_buf)) {
+            s_mcconf_overflow_len = (uint16_t)rxlen;
+            memcpy(s_mcconf_raw, s_buf, sizeof(s_mcconf_raw));
+            s_mcconf_last_len = sizeof(s_mcconf_raw);
+            s_mcconf_bad = true;
+            ESP_LOGE(TAG, "VESC відповідь завелика: rxlen=%d > buf=%u (збережено початок для дампу)",
+                     rxlen, (unsigned)sizeof(s_buf));
+            return;
+        }
         switch (s_buf[0]) {                       // перший байт = command-id
             case COMM_FW_VERSION: {
                 int cpy = (rxlen < (int)sizeof(s_fw_raw)) ? rxlen : (int)sizeof(s_fw_raw);
@@ -575,12 +575,13 @@ static void do_bind(void) {
     rep.can_online = true; // раз відповів на FW, CAN живий
     int mc_att = 0;
     s_mcconf_last_len = 0;
+    s_mcconf_overflow_len = 0;
     s_mcconf_last_crc_rx = 0;
     s_mcconf_last_crc_calc = 0;
     bool got = mcconf_fetch(&mc_att);
     rep.attempts_mc = (uint8_t)mc_att;
     rep.mcconf_rx   = (s_mcconf_last_len > 0);
-    rep.rx_len      = (uint16_t)s_mcconf_last_len;
+    rep.rx_len      = s_mcconf_overflow_len ? s_mcconf_overflow_len : (uint16_t)s_mcconf_last_len;
     rep.crc_rx      = s_mcconf_last_crc_rx;
     rep.crc_calc    = s_mcconf_last_crc_calc;
     rep.crc_ok      = got;
@@ -612,6 +613,8 @@ static void do_bind(void) {
 
     if (!rep.nvs_saved_id) {
         rep.status = VESC_BIND_NVS_FAIL;
+    } else if (s_mcconf_overflow_len > 0) {
+        rep.status = VESC_BIND_MCCONF_TOO_LARGE;
     } else if (lim_ok) {
         rep.status = VESC_BIND_OK;
     } else if (got && !s_mc_live.valid) {

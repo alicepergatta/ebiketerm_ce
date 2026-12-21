@@ -687,7 +687,12 @@ static esp_err_t vesc_page_get(httpd_req_t *req)
         case VESC_BIND_UNKNOWN_SIG:
             banner_cls = "bad";
             banner_txt = "УВАГА: пакет mcconf отримано цілим (CRC OK), але сигнатура прошивки VESC НЕВІДОМА.";
-            hint = "Скопіюй або завантаж HEX-дамп нижче й прикріпи до GitHub Issue — за ним додається підтримка твоєї версії VESC FW.";
+            hint = "Запис COMM_SET_MCCONF / FW заблоковано для безпеки. Скопіюй HEX-дамп нижче й прикріпи до GitHub Issue.";
+            break;
+        case VESC_BIND_MCCONF_TOO_LARGE:
+            banner_cls = "bad";
+            banner_txt = "ПОМИЛКА: відповідь COMM_GET_MCCONF більша за буфер прийому (1024 Б).";
+            hint = "Збережено початок пакета для діагностики (сигнатура в перших байтах).";
             break;
         case VESC_BIND_NVS_FAIL:
             banner_cls = "bad";
