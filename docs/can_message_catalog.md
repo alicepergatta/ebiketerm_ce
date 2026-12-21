@@ -78,7 +78,7 @@ LispBM ловить ці кадри через `event-can-sid`, відповід
 | **0x101** DASH_BATTERY | 2–5 Гц | B0-1 voltage `i16` ×10⁻² V, B2 soc `u8` %, B3-4 I_in `i16` ×10⁻¹ A, B5-6 wh_used `u16` Wh, B7 flags |
 | **0x102** DASH_TEMPS | 1–2 Гц | B0-1 T_fet `i16` ×10⁻¹, B2-3 T_mot `i16` ×10⁻¹, B4-5 T_amb `i16` ×10⁻¹ °C, B6 humidity `u8` %, B7 flags |
 | **0x103** DASH_TRIP | 1 Гц | B0-3 odometer `u32` м, B4-5 trip `u16` ×10 м, B6-7 trip_time `u16` хв |
-| **0x104** DASH_INDIC | on-change + 2 Гц | B0 flags (b0 turnL, b1 turnR, b2 head, b3 high, b4 brake, b5 horn, b6 pas_active, b7 fweak), B1 pas_level `u8`, B2 fault_code `u8`, B3 link_flags (b0 vesc_ok, b1 portal_on, b2 rev_en, b3 wifi_sta_on, b4 wifi_sta_ip), B4-7 reserved |
+| **0x104** DASH_INDIC | on-change + 10 Гц | B0 flags (b0 turnL, b1 turnR, b2 head, b3 high, b4 brake, b5 horn, b6 pas_active, b7 fweak), B1 pas_level `u8`, B2 fault_code `u8`, B3 link_flags (b0 vesc_ok, b1 portal_on, b2 rev_en, b3 wifi_sta_on, b4 wifi_sta_ip, b5 bt_btn, b6 wifi_sta_keep, b7 vesc_bt_on), B4-7 reserved |
 | **0x105** DASH_TIME | 1 Гц | B0-6 `hour, min, sec, date, month, year, dow` (локальний час із урахуванням TZ/DST), B7 `gps_flags` (b0..1=`gps_state`: 0=NA, 1=NO_FIX, 2=OK; b2..7=`sats` 0..63) |
 | **0x106** DASH_MOTOR | 20 Гц | B0-3 erpm `i32`, B4-5 duty `i16` ×10⁻³, B6 flags |
 | **0x107** LOWER_VER | on-connect | B0-1 build_num `u16`, B2-3 year `u16`, B4-7 month/day/hour/min |

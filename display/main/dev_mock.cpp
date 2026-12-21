@@ -68,7 +68,9 @@ static DisplayRxData s_mock_rx = {
     .dow = 5,
     .gps_state = 2,
     .gps_sats = 8,
-    .bt_btn_pressed = false
+    .bt_btn_pressed = false,
+    .vesc_bt_on = false,
+    .indic_seen = true
 };
 
 bool dev_mock_is_active(void)

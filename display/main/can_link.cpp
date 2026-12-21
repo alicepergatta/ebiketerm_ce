@@ -143,6 +143,8 @@ static void process_frame(const twai_message_t &msg)
                 s_rx.wifi_sta_ip_ok = (in.link & EBT_LINK_WIFI_STA_IP) != 0;
                 s_rx.bt_btn_pressed = (in.link & EBT_LINK_BT_BTN) != 0;
                 s_rx.wifi_sta_keep  = (in.link & EBT_LINK_WIFI_STA_KEEP) != 0;
+                s_rx.vesc_bt_on     = (in.link & EBT_LINK_VESC_BT_ON) != 0;
+                s_rx.indic_seen     = true;
                 taskEXIT_CRITICAL(&s_rx_mux);
                 break; }
             case EBT_ID_WIFI_IP: {

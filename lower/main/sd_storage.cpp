@@ -377,7 +377,7 @@ static void sd_log_task(void *arg) {
 }
 
 void sd_logging_start(void) {
-    xTaskCreatePinnedToCore(sd_log_task, "sd_log", 4096, NULL, 4, NULL, 0);   // CORE 0: запис SD блокує — подалі від тяги
+    xTaskCreatePinnedToCore(sd_log_task, "sd_log", 5120, NULL, 4, NULL, 0);   // CORE 0: запис SD блокує — подалі від тяги (+1 КБ запасу на ротацію)
 }
 
 int sd_list_logs(char names[][24], uint32_t sizes[], int max_files) {

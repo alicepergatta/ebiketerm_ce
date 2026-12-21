@@ -65,6 +65,8 @@ struct DisplayRxData {
     uint8_t  gps_state;           // 0=NA, 1=NO_FIX, 2=OK
     uint8_t  gps_sats;
     bool     bt_btn_pressed;      // апаратна кнопка / Холл BT на Lower (GPIO2 == LOW)
+    bool     vesc_bt_on;          // реальний стан живлення BT-модуля VESC на Lower (PIN_VESC_BT_EN)
+    bool     indic_seen;          // отримано хоча б один EBT_ID_DASH_INDIC від низу
 };
 const DisplayRxData& display_rx(void);
 DisplayRxData display_rx_copy(void);

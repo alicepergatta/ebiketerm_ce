@@ -205,7 +205,7 @@ static void bmi160_task(void *pvParameters) {
 
 void bmi160_start(void) {
     bmi160_init();
-    xTaskCreatePinnedToCore(bmi160_task, "bmi160", 3072, NULL, 4, NULL, 0); // CORE 0
+    xTaskCreatePinnedToCore(bmi160_task, "bmi160", 4096, NULL, 4, NULL, 0); // CORE 0 (+1 КБ запасу стеку)
 }
 
 bool bmi160_is_available(void) {

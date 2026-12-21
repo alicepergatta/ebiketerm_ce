@@ -229,6 +229,7 @@ static lv_obj_t *s_rows[N_SET];
 static lv_obj_t *s_vals[N_SET];
 static int  s_cursor  = 0;
 static bool s_editing = false;
+static int64_t s_vesc_bt_local_ms = 0; // анти-гонка 600 мс після ручного перемикання VESC BT у меню
 
 // джерело газу/гальма для controls_tx_task (0=display, 1=main, 2=off)
 // ── NVS для DispSettings (весь блок одним blob) ──────────────────────────────
@@ -297,8 +298,9 @@ static void disp_settings_load(void) {
     nvs_close(h);
 
     disp_settings_sanitize();
-    // Тимчасові перемикачі НЕ відновлюємо на старті (завжди з OFF)
+    // Тимчасові перемикачі НЕ відновлюємо на старті (завжди з OFF — джерело істини Lower)
     g_set.portal    = 0;
+    g_set.vesc_bt   = 0;
     g_set.turn      = 0;
     g_set.brake_sig = 0;
     disp_apply_brightness();
@@ -335,9 +337,10 @@ static void disp_settings_save(void) {
     ebt_settings_wr_pack(buf, &sw_env);
     can_send_std(EBT_ID_SETTINGS_WR, buf);
 
-    // Не зберігаємо тимчасові стани (portal/turn/brake_sig) у флеш NVS
+    // Не зберігаємо тимчасові стани (portal/vesc_bt/turn/brake_sig) у флеш NVS
     DispSettings to_save = g_set;
     to_save.portal    = 0;
+    to_save.vesc_bt   = 0;
     to_save.turn      = 0;
     to_save.brake_sig = 0;
 
@@ -451,6 +454,7 @@ void ui_handle_remote_setting(uint8_t key, uint32_t val)
         // Зберігаємо в NVS без зворотного відлуння SETTINGS_WR на CAN і без тимчасових прапорців
         DispSettings to_save = g_set;
         to_save.portal    = 0;
+        to_save.vesc_bt   = 0;
         to_save.turn      = 0;
         to_save.brake_sig = 0;
         nvs_handle_t h;
@@ -858,7 +862,20 @@ static void ui_tick_cb(lv_timer_t *t)
             }
         }
     }
-    show(ic_vesc_bt, online && (g_set.vesc_bt || dev_mock_statbar_all()));    // VESC BT увімкнено (літера V)
+    // Синхронізація пункту меню "VESC BT" з реальним станом PIN_VESC_BT_EN на нижній платі
+    // (джерело істини — Lower @ 10 Гц; 600 мс пауза після локального кліку, щоб не скинути свіжу команду)
+    if (online && rx.indic_seen) {
+        int64_t now_vbt_ms = esp_timer_get_time() / 1000;
+        if (now_vbt_ms - s_vesc_bt_local_ms > 600) {
+            int real_vbt = rx.vesc_bt_on ? 1 : 0;
+            if (g_set.vesc_bt != real_vbt) {
+                g_set.vesc_bt = real_vbt;
+                controls_sync_cached_settings(EBT_SET_VESC_BT, (uint32_t)real_vbt);
+                if (s_screen == 2) settings_refresh();
+            }
+        }
+    }
+    show(ic_vesc_bt, online && (rx.vesc_bt_on || dev_mock_statbar_all()));    // VESC BT фактично увімкнено (літера V)
     show(ic_fault,  online && (rx.fault_code != 0));
 
     // ── Bluetooth іконка у статус-рядку ──
@@ -941,7 +958,7 @@ static void ui_tick_cb(lv_timer_t *t)
         int sb_w = 20; // ic_link (завжди видно)
         if (online && !rx.vesc_online)                           sb_w += 5 + 16; // ic_vesc
         if (online && (rx.portal_on || rx.wifi_sta_on))          sb_w += 5 + 22; // ic_portal
-        if (online && (g_set.vesc_bt || dev_mock_statbar_all())) sb_w += 5 + 12; // ic_vesc_bt
+        if (online && (rx.vesc_bt_on || dev_mock_statbar_all())) sb_w += 5 + 12; // ic_vesc_bt
         if (online && (rx.fault_code != 0))                      sb_w += 5 + 20; // ic_fault
         if (bt_state != 0)                                       sb_w += 5 + 22; // box_bt
         bool sb_wrap = (sb_w > 110);
@@ -2414,7 +2431,11 @@ static void settings_nav(uint8_t id, uint8_t event)
             // Заблоковано, поки активний домашній Wi-Fi STA (Dev-режим)
             return;
         }
-        if      (it.type == ST_TOGGLE && it.val)      { *it.val = !*it.val; disp_settings_save(); }
+        if      (it.type == ST_TOGGLE && it.val)      {
+            *it.val = !*it.val;
+            if (it.id == SET_VESC_BT) s_vesc_bt_local_ms = esp_timer_get_time() / 1000;
+            disp_settings_save();
+        }
         else if (it.id == SET_BRIGHT)                 s_editing = true;
         else if (it.type == ST_CHOICE && it.val)      { *it.val = (*it.val + 1) % it.nopts; disp_settings_save(); }
         else if (it.type == ST_VALUE)                 s_editing = true;

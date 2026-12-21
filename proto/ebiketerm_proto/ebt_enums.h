@@ -44,6 +44,7 @@ typedef enum {
 #define EBT_LINK_WIFI_STA_IP (1u << 4)     // Wi-Fi STA отримав IP від роутера
 #define EBT_LINK_BT_BTN      (1u << 5)     // апаратна кнопка / Холл BT на Lower (GPIO2 == LOW)
 #define EBT_LINK_WIFI_STA_KEEP (1u << 6)   // Dev: зберігати Wi-Fi STA увімкненим після перезавантаження
+#define EBT_LINK_VESC_BT_ON  (1u << 7)     // живлення BT-модуля VESC фактично увімкнено (PIN_VESC_BT_EN)
 
 // OTA команди (EBT_ID_OTA_CMD)
 typedef enum {
