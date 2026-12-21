@@ -87,11 +87,17 @@ cd display && idf.py set-target esp32c6 && idf.py build
 
 For already-flashed boards, flash only the app partition (`0x20000`) or update via Wi-Fi/CAN OTA (`/ota`) to preserve NVS (odometer, calibration, VESC binding).
 
-### VESC Requirements
-Tested on VESC FW 6.02 (CAN `500 kbps`). Configure in VESC Tool:
+### Tested Controllers (VESC)
+CAN `500 kbps`. Configure in VESC Tool:
 - **App to Use:** `No App` *(Lower over CAN is the sole drive command source)*
 - **VESC ID:** `91` *(or match `VESC_NODE_ID` in `lower/main/config.h`; do not use `100`)*
 - **CAN Status Messages:** enable `STATUS 1` (50 Hz), `STATUS 2..5` (5–10 Hz)
+
+| Controller | VESC Firmware | `mcconf` Signature | Status |
+|---|---|---|---|
+| **Flipsky 75100 v2** | **`6.02`** | `0x2E43A161` | ✅ Full support (limits + FW) |
+| **Spintend Ubox Single 100V** (`UBOX_SINGLE_100`) | **`6.05`** | `0x3F829CF7` | ✅ Full support (active daily bike) |
+| Other controllers (`6.06` / `7.00`, etc.) | any 6.x / 7.x | see `/vesc` | 🟡 Basic CAN ride & telemetry OK; `COMM_SET_MCCONF`/FW writes safely blocked until profile is added (HEX dump available at **`/vesc`** & **`/api/vesc/dump.txt`**) |
 
 ---
 

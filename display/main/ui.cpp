@@ -8,6 +8,7 @@
 #include "veml7700.h"
 #include "esp_lvgl_port.h"
 #include "ebt_enums.h"
+#include "ebt_i18n.h"
 #include "ebt_edition.h"
 #include "ebt_can_ids.h"
 #include "ebt_can_msgs.h"
@@ -64,7 +65,7 @@ static lv_obj_t *lbl_power;
 static lv_obj_t *lbl_trip, *lbl_volt;
 static lv_obj_t *lbl_odo,  *lbl_erpm;
 static lv_obj_t *s_statbar = NULL;
-static lv_obj_t *ic_link, *ic_vesc, *ic_portal, *ic_vesc_bt, *ic_fault;
+static lv_obj_t *ic_link, *ic_vesc, *ic_portal, *ic_vesc_bt, *ic_fault, *ic_bb_rec = NULL;
 static lv_obj_t *box_bt = NULL, *ic_bt = NULL, *ic_bt_arrows = NULL;
 static lv_obj_t *badge_light, *lbl_light_icon;
 static lv_obj_t *badge_brake, *lbl_brake_icon;
@@ -93,6 +94,10 @@ static void ui_show_screen(int idx);   // forward
 static void settings_refresh(void);    // forward (ui_tick_cb синкає портал)
 static void version_refresh(void);     // forward
 static void dev_refresh(void);         // forward
+static void blackbox_refresh(void);    // forward
+static bool s_bb_rec_active = false;
+static int  s_bb_dur_min    = 5;       // 1..10 хв (макс 10 хв)
+static int64_t s_bb_end_ms  = 0;
 static void calib_refresh(void);       // forward
 static void calib_nav(uint8_t id, uint8_t event); // forward
 static void selftest_refresh(void);    // forward
@@ -875,6 +880,23 @@ static void ui_tick_cb(lv_timer_t *t)
             }
         }
     }
+    // ── Blackbox таймер + блимаюче червоне коло REC у статус-барі ──
+    if (s_bb_rec_active) {
+        int64_t now_bb_ms = esp_timer_get_time() / 1000;
+        if (now_bb_ms >= s_bb_end_ms) {
+            s_bb_rec_active = false;
+            if (ic_bb_rec) show(ic_bb_rec, false);
+            if (s_screen == 4) dev_refresh();
+            if (s_screen == 8) blackbox_refresh();
+        } else if (ic_bb_rec) {
+            show(ic_bb_rec, true);
+            bool blink_on = ((now_bb_ms / 500) % 2) == 0;
+            lv_obj_set_style_bg_opa(ic_bb_rec, blink_on ? LV_OPA_COVER : LV_OPA_20, 0);
+        }
+    } else if (ic_bb_rec) {
+        show(ic_bb_rec, false);
+    }
+
     show(ic_vesc_bt, online && (rx.vesc_bt_on || dev_mock_statbar_all()));    // VESC BT фактично увімкнено (літера V)
     show(ic_fault,  online && (rx.fault_code != 0));
 
@@ -960,6 +982,7 @@ static void ui_tick_cb(lv_timer_t *t)
         if (online && (rx.portal_on || rx.wifi_sta_on))          sb_w += 5 + 22; // ic_portal
         if (online && (rx.vesc_bt_on || dev_mock_statbar_all())) sb_w += 5 + 12; // ic_vesc_bt
         if (online && (rx.fault_code != 0))                      sb_w += 5 + 20; // ic_fault
+        if (s_bb_rec_active)                                     sb_w += 5 + 12; // ic_bb_rec
         if (bt_state != 0)                                       sb_w += 5 + 22; // box_bt
         bool sb_wrap = (sb_w > 110);
         static int s_prev_sb_wrap = -1;
@@ -1131,6 +1154,8 @@ static void ui_tick_cb(lv_timer_t *t)
         if (s_sub_tick % 8 == 0) version_refresh();
     } else if (s_screen == 4) {
         if (s_sub_tick % 6 == 0) dev_refresh();
+    } else if (s_screen == 8) {
+        if (s_sub_tick % 6 == 0) blackbox_refresh();
     } else if (s_screen == 5) {
         if (s_sub_tick % 3 == 0) calib_refresh();
     } else if (s_screen == 6) {
@@ -1183,6 +1208,16 @@ static void build_dashboard(lv_obj_t *scr)
     lv_obj_set_style_text_font(ic_fault, &lv_font_montserrat_20, 0);
     lv_label_set_text(ic_fault, LV_SYMBOL_WARNING);
     lv_obj_set_style_text_color(ic_fault, COL_RED, 0);
+
+    // Червоне блимаюче коло індикатора запису Blackbox (без залежності від гліфів шрифту)
+    ic_bb_rec = lv_obj_create(statbar);
+    lv_obj_remove_style_all(ic_bb_rec);
+    lv_obj_set_size(ic_bb_rec, 12, 12);
+    lv_obj_set_style_radius(ic_bb_rec, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ic_bb_rec, COL_RED, 0);
+    lv_obj_set_style_bg_opa(ic_bb_rec, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(ic_bb_rec, LV_OBJ_FLAG_SCROLLABLE);
+    show(ic_bb_rec, false);
 
     box_bt = lv_obj_create(statbar);
     lv_obj_remove_style_all(box_bt);
@@ -1349,8 +1384,9 @@ static void build_stats(lv_obj_t *scr)
 
 // ── Developer Menu (Screen 4) ────────────────────────────────────────────────
 static lv_obj_t *scr_dev = NULL;
-static lv_obj_t *s_dev_rows[6] = {};
-static lv_obj_t *s_dev_lbl_vals[6] = {};
+static const int N_DEV_ITEMS = 7;
+static lv_obj_t *s_dev_rows[N_DEV_ITEMS] = {};
+static lv_obj_t *s_dev_lbl_vals[N_DEV_ITEMS] = {};
 static int s_dev_cursor = 0;
 static int s_dev_taps = 0;
 static bool s_dev_unlocked = false;
@@ -1358,15 +1394,23 @@ static lv_obj_t *lbl_dev_toast = NULL;
 static lv_obj_t *lbl_dev_bt_btn = NULL;
 static lv_obj_t *lbl_dev_ip = NULL;
 
+// ── Blackbox Recording Timer (Screen 8) ──────────────────────────────────────
+static lv_obj_t *scr_blackbox = NULL;
+static lv_obj_t *lbl_bb_status = NULL;
+static lv_obj_t *dot_bb_screen = NULL;
+static lv_obj_t *lbl_bb_timer = NULL;
+static lv_obj_t *lbl_bb_btn = NULL;
+
 struct DevItem {
     const char *name;
     bool enabled;
     bool placeholder; // true = майбутня фіча (grayed out, не перемикається)
 };
-static DevItem s_dev_items[6] = {
+static DevItem s_dev_items[N_DEV_ITEMS] = {
     { "Cruise Ctrl",   false, true  },
     { "OTA via Wi-Fi", false, true  },
     { "SSH Server",    false, true  },
+    { "Blackbox rec",  false, false },
     { "Wi-Fi STA",     false, false },
     { "Keep STA boot", false, false },
     { "< Back",        false, false }
@@ -1377,12 +1421,13 @@ static void dev_refresh(void)
     if (!scr_dev) return;
     DisplayRxData rx = display_rx_copy();
     bool online = can_link_lower_online();
+    s_dev_items[3].enabled = s_bb_rec_active;
     if (online) {
-        s_dev_items[3].enabled = rx.wifi_sta_on;
-        s_dev_items[4].enabled = rx.wifi_sta_keep;
+        s_dev_items[4].enabled = rx.wifi_sta_on;
+        s_dev_items[5].enabled = rx.wifi_sta_keep;
     }
 
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < N_DEV_ITEMS; i++) {
         if (!s_dev_rows[i]) continue;
         const bool active = (s_dev_cursor == i);
         const bool ph = s_dev_items[i].placeholder;
@@ -1394,13 +1439,17 @@ static void dev_refresh(void)
                : (active ? COL_CYAN : lv_color_hex(0x3e4451)), 0);
         lv_obj_set_style_border_width(s_dev_rows[i], active ? 2 : 1, 0);
 
-        if (i < 5 && s_dev_lbl_vals[i]) {
+        if (i < (N_DEV_ITEMS - 1) && s_dev_lbl_vals[i]) {
             if (ph) {
-                lv_label_set_text(s_dev_lbl_vals[i], "SOON");
+                lv_label_set_text(s_dev_lbl_vals[i], ebt_tr(EBT_LANG_EN, STR_SOON));
                 lv_obj_set_style_text_color(s_dev_lbl_vals[i], lv_color_hex(0x5A6370), 0);
+            } else if (i == 3) {
+                bool on = s_bb_rec_active;
+                lv_label_set_text(s_dev_lbl_vals[i], on ? ebt_tr(EBT_LANG_EN, STR_BB_RECORDING) : ebt_tr(EBT_LANG_EN, STR_OFF));
+                lv_obj_set_style_text_color(s_dev_lbl_vals[i], on ? COL_RED : COL_GRAY, 0);
             } else {
                 bool on = s_dev_items[i].enabled;
-                lv_label_set_text(s_dev_lbl_vals[i], on ? "ON" : "OFF");
+                lv_label_set_text(s_dev_lbl_vals[i], on ? ebt_tr(EBT_LANG_EN, STR_ON) : ebt_tr(EBT_LANG_EN, STR_OFF));
                 lv_obj_set_style_text_color(s_dev_lbl_vals[i], on ? COL_GREEN : COL_GRAY, 0);
             }
         }
@@ -1447,12 +1496,12 @@ static void build_dev_menu(lv_obj_t *scr)
 
     mk_label(scr, &font_montserrat_cyr_16, COL_YELLOW, LV_ALIGN_TOP_MID, 0, 8, "DEV (OWN RISK)");
 
-    const int y0 = 40;
-    const int dy = 37;
-    for (int i = 0; i < 6; i++) {
+    const int y0 = 34;
+    const int dy = 33;
+    for (int i = 0; i < N_DEV_ITEMS; i++) {
         lv_obj_t *row = lv_obj_create(scr);
         s_dev_rows[i] = row;
-        lv_obj_set_size(row, 156, 33);
+        lv_obj_set_size(row, 156, 29);
         lv_obj_align(row, LV_ALIGN_TOP_MID, 0, y0 + i * dy);
         lv_obj_set_style_radius(row, 6, 0);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -1463,7 +1512,7 @@ static void build_dev_menu(lv_obj_t *scr)
         lv_obj_set_style_text_color(lbl_name, s_dev_items[i].placeholder ? lv_color_hex(0x5A6370) : COL_WHITE, 0);
         lv_obj_align(lbl_name, LV_ALIGN_LEFT_MID, 4, 0);
 
-        if (i < 5) {
+        if (i < (N_DEV_ITEMS - 1)) {
             lv_obj_t *lbl_val = lv_label_create(row);
             s_dev_lbl_vals[i] = lbl_val;
             lv_label_set_text(lbl_val, "OFF");
@@ -1476,6 +1525,87 @@ static void build_dev_menu(lv_obj_t *scr)
     dev_refresh();
 }
 
+static void blackbox_refresh(void)
+{
+    if (!scr_blackbox || !lbl_bb_timer || !lbl_bb_status || !lbl_bb_btn) return;
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    char tbuf[16];
+    if (s_bb_rec_active) {
+        int rem_s = (int)((s_bb_end_ms - now_ms + 999) / 1000);
+        if (rem_s < 0) rem_s = 0;
+        snprintf(tbuf, sizeof(tbuf), "%02d:%02d", rem_s / 60, rem_s % 60);
+        lv_label_set_text(lbl_bb_timer, tbuf);
+        lv_obj_set_style_text_color(lbl_bb_timer, COL_RED, 0);
+        lv_label_set_text(lbl_bb_status, ebt_tr(EBT_LANG_EN, STR_BB_RECORDING));
+        lv_obj_set_style_text_color(lbl_bb_status, COL_RED, 0);
+        lv_label_set_text(lbl_bb_btn, "MODE: STOP");
+        lv_obj_set_style_text_color(lbl_bb_btn, COL_YELLOW, 0);
+        if (dot_bb_screen) {
+            bool on = ((now_ms / 500) % 2) == 0;
+            show(dot_bb_screen, true);
+            lv_obj_set_style_bg_opa(dot_bb_screen, on ? LV_OPA_COVER : LV_OPA_20, 0);
+        }
+    } else {
+        snprintf(tbuf, sizeof(tbuf), "%02d:00", s_bb_dur_min);
+        lv_label_set_text(lbl_bb_timer, tbuf);
+        lv_obj_set_style_text_color(lbl_bb_timer, COL_WHITE, 0);
+        lv_label_set_text(lbl_bb_status, ebt_tr(EBT_LANG_EN, STR_BB_IDLE));
+        lv_obj_set_style_text_color(lbl_bb_status, COL_GRAY, 0);
+        lv_label_set_text(lbl_bb_btn, "MODE: START");
+        lv_obj_set_style_text_color(lbl_bb_btn, COL_GREEN, 0);
+        if (dot_bb_screen) show(dot_bb_screen, false);
+    }
+}
+
+static void build_blackbox(lv_obj_t *scr)
+{
+    lv_obj_set_style_bg_color(scr, COL_BG, 0);
+    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    mk_label(scr, &font_montserrat_cyr_16, COL_CYAN, LV_ALIGN_TOP_MID, 0, 14, "BLACKBOX REC");
+
+    dot_bb_screen = lv_obj_create(scr);
+    lv_obj_remove_style_all(dot_bb_screen);
+    lv_obj_set_size(dot_bb_screen, 14, 14);
+    lv_obj_set_style_radius(dot_bb_screen, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(dot_bb_screen, COL_RED, 0);
+    lv_obj_set_style_bg_opa(dot_bb_screen, LV_OPA_COVER, 0);
+    lv_obj_align(dot_bb_screen, LV_ALIGN_TOP_MID, -28, 52);
+    show(dot_bb_screen, false);
+
+    lbl_bb_status = mk_label(scr, &font_montserrat_cyr_16, COL_GRAY, LV_ALIGN_TOP_MID, 6, 48, ebt_tr(EBT_LANG_EN, STR_BB_IDLE));
+    mk_label(scr, &font_montserrat_cyr_12, COL_GRAY, LV_ALIGN_TOP_MID, 0, 82, "Duration (max 10 min)");
+    lbl_bb_timer = mk_label(scr, &lv_font_montserrat_48, COL_WHITE, LV_ALIGN_CENTER, 0, -18, "05:00");
+    lbl_bb_btn   = mk_label(scr, &font_montserrat_cyr_16, COL_GREEN, LV_ALIGN_CENTER, 0, 42, "MODE: START");
+
+    mk_label(scr, &font_montserrat_cyr_12, COL_GRAY, LV_ALIGN_BOTTOM_MID, 0, -48, "+/- : 1..10 min");
+    mk_label(scr, &font_montserrat_cyr_12, COL_GRAY, LV_ALIGN_BOTTOM_MID, 0, -28, "Hold MODE: Back");
+    mk_label(scr, &font_montserrat_cyr_12, COL_CYAN, LV_ALIGN_BOTTOM_MID, 0, -10, "REC runs in bg");
+    blackbox_refresh();
+}
+
+static void blackbox_nav(uint8_t id, uint8_t event)
+{
+    if (event == EBT_BTN_LONG && id == EBT_BTN_MODE) {
+        ui_show_screen(4); // повернення у Dev Menu (REC продовжується!)
+        return;
+    }
+    if (event != EBT_BTN_SHORT) return;
+    if (id == EBT_BTN_PLUS && !s_bb_rec_active) {
+        if (s_bb_dur_min < 10) s_bb_dur_min++;
+    } else if (id == EBT_BTN_MINUS && !s_bb_rec_active) {
+        if (s_bb_dur_min > 1) s_bb_dur_min--;
+    } else if (id == EBT_BTN_MODE) {
+        if (s_bb_rec_active) {
+            s_bb_rec_active = false;
+        } else {
+            s_bb_rec_active = true;
+            s_bb_end_ms = (esp_timer_get_time() / 1000) + (int64_t)s_bb_dur_min * 60000LL;
+        }
+    }
+    blackbox_refresh();
+}
+
 static void dev_nav(uint8_t id, uint8_t event)
 {
     if (event == EBT_BTN_LONG && id == EBT_BTN_MODE) {
@@ -1484,31 +1614,35 @@ static void dev_nav(uint8_t id, uint8_t event)
     }
     if (event != EBT_BTN_SHORT) return;
     if (id == EBT_BTN_PLUS) {
-        s_dev_cursor = (s_dev_cursor - 1 + 6) % 6;
+        s_dev_cursor = (s_dev_cursor - 1 + N_DEV_ITEMS) % N_DEV_ITEMS;
         dev_refresh();
     } else if (id == EBT_BTN_MINUS) {
-        s_dev_cursor = (s_dev_cursor + 1) % 6;
+        s_dev_cursor = (s_dev_cursor + 1) % N_DEV_ITEMS;
         dev_refresh();
     } else if (id == EBT_BTN_MODE) {
-        if (s_dev_cursor == 5) {
+        if (s_dev_cursor == (N_DEV_ITEMS - 1)) {
             // Back to Settings
             ui_show_screen(2);
+        } else if (s_dev_cursor == 3) {
+            // Open Blackbox Recording Timer screen
+            ui_show_screen(8);
+            return;
         } else if (s_dev_items[s_dev_cursor].placeholder) {
             // Майбутня фіча (grayed out) — ігноруємо натискання
             return;
         } else {
             s_dev_items[s_dev_cursor].enabled = !s_dev_items[s_dev_cursor].enabled;
-            if (s_dev_cursor == 3) {
+            if (s_dev_cursor == 4) {
                 // Wi-Fi STA (домашній Wi-Fi на Lower для бездротового дебагу)
-                bool want = s_dev_items[3].enabled;
+                bool want = s_dev_items[4].enabled;
                 if (want) g_set.portal = 0; // AP-портал вимикаємо
                 uint8_t buf[8];
                 ebt_settings_wr_t sw = { (uint8_t)EBT_SET_WIFI_STA, (uint32_t)(want ? 1 : 0) };
                 ebt_settings_wr_pack(buf, &sw);
                 can_send_std(EBT_ID_SETTINGS_WR, buf);
-            } else if (s_dev_cursor == 4) {
+            } else if (s_dev_cursor == 5) {
                 // Keep STA after reboot (зберігається в NVS на Lower)
-                bool want = s_dev_items[4].enabled;
+                bool want = s_dev_items[5].enabled;
                 uint8_t buf[8];
                 ebt_settings_wr_t sw = { (uint8_t)EBT_SET_WIFI_STA_KEEP, (uint32_t)(want ? 1 : 0) };
                 ebt_settings_wr_pack(buf, &sw);
@@ -2292,7 +2426,7 @@ static void ui_show_screen(int idx)
         // Відновити яскравість екрана при виході з тесту екрана
         disp_apply_brightness();
     }
-    lv_obj_t *s = (idx == 7) ? scr_pas_calib : (idx == 6) ? scr_selftest : (idx == 5) ? scr_calib : (idx == 4) ? scr_dev : (idx == 3) ? scr_version : (idx == 2) ? scr_settings : (idx == 1) ? scr_stats : scr_dash;
+    lv_obj_t *s = (idx == 8) ? scr_blackbox : (idx == 7) ? scr_pas_calib : (idx == 6) ? scr_selftest : (idx == 5) ? scr_calib : (idx == 4) ? scr_dev : (idx == 3) ? scr_version : (idx == 2) ? scr_settings : (idx == 1) ? scr_stats : scr_dash;
     lv_scr_load(s);
 }
 
@@ -2920,6 +3054,15 @@ bool ui_handle_button_local(uint8_t id, uint8_t event)
         return true;
     }
 
+    // у таймері Blackbox (s_screen == 8)
+    if (s_screen == 8) {
+        if (lvgl_port_lock(100)) {
+            blackbox_nav(id, event);
+            lvgl_port_unlock();
+        }
+        return true;
+    }
+
     // у версії (s_screen == 3) — 8 натискань PLUS активує Developer Options, MODE/MINUS — вихід назад
     if (s_screen == 3) {
         if (event == EBT_BTN_LONG && id == EBT_BTN_MODE) {
@@ -3045,6 +3188,8 @@ void ui_init(lv_disp_t *disp)
     build_selftest(scr_selftest);
     scr_pas_calib = lv_obj_create(NULL);
     build_pas_calib(scr_pas_calib);
+    scr_blackbox = lv_obj_create(NULL);
+    build_blackbox(scr_blackbox);
 
     s_screen = 0;
     lv_scr_load(scr_dash);

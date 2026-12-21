@@ -177,6 +177,17 @@ Wi-Fi runs on Core 0 at high priority, so all real-time CAN and drive control ta
 - [ ] **Telnet `:23` Log Filter:** `log on [TAG]` / verbosity level + optional critical Display event forwarding over CAN.
 - [ ] **IMU Horizon Calibration (`BMI160`):** Roll/Pitch calculation, zero-level calibration using phone level in web portal, logging output.
 - [ ] **Extended Lighting & WS2812:** external turn/brake/high-beam wiring, dynamic Underglow modes ([UNDERGLOW_SPEC.md](UNDERGLOW_SPEC.md)), and front handlebar strip (`GPIO8`).
-- [ ] **Localization (i18n):** centralized `EN / UA` string table for display menus + Dev Menu disclaimer.
+- [x] **Localization (i18n, foundation):** added [i18n.md](i18n.md) table and `proto/ebiketerm_proto/ebt_i18n.h` (`EN / UA`); wired into the new `Blackbox rec` screen.
+- [ ] **Localization (integration):** migrate remaining `Display` menus and web portal strings to `ebt_i18n.h`.
 - [ ] **Portal / Console Security:** optional admin password for web portal and secured access (`SSH` / auth).
 - [ ] **`T-Box`, `BMS` & Handlebar Compass Ecosystem:** receiving `0x300..0x410` frames (telematics, anti-EW navigation, `FIND_ME`, alarm, smart BMS) and adding a 9-DOF magnetometer/compass (`GY-BMX160`) to the handlebar I2C bus alongside `VEML7700` + `BME280`.
+
+---
+
+## Tested Controllers (VESC)
+
+| Controller | VESC Firmware Version | `mcconf` Signature | Status |
+|---|---|---|---|
+| **Flipsky 75100 v2** | **`6.02`** | `0x2E43A161` | ✅ Full support (limits + FW) |
+| **Spintend Ubox Single 100V** (`UBOX_SINGLE_100`) | **`6.05`** | `0x3F829CF7` | ✅ Full support (active bike, 21h+ soak test) |
+| Other VESC (`6.06`, `7.00`, etc.) | 6.x / 7.x | see `/vesc` | 🟡 Basic CAN ride & telemetry compatible; `COMM_SET_MCCONF` writes blocked (fail-safe). HEX dump available at **`/vesc`** & **`/api/vesc/dump.txt`**. |
