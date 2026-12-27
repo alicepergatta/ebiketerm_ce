@@ -9,8 +9,19 @@
 //   • flush на вимогу, чисте закриття на вимкненні.
 // ─────────────────────────────────────────────────────────────────────────────
 
+typedef enum {
+    SD_ERR_NONE = 0,
+    SD_ERR_NO_CARD = 1,
+    SD_ERR_OPEN_FAIL = 2,
+    SD_ERR_WRITE_FAIL = 3,
+    SD_ERR_FLUSH_FAIL = 4,
+    SD_ERR_LOW_SPACE = 5,
+} sd_err_code_t;
+
 bool     sd_init(void);                  // монтує карту; true якщо ок
 bool     sd_mounted(void);               // чи карта змонтована
+sd_err_code_t sd_get_error_code(void);   // код останньої помилки SD
+const char   *sd_get_error_str(void);    // текст причини останньої помилки SD
 void     sd_log_write(const char *line); // дописує рядок (+\n), сам ротує за розміром
 void     sd_log_flush(void);             // скидає буфер на карту (макс. безпека)
 void     sd_log_close(void);             // чисте закриття файлу (виклик на shutdown)

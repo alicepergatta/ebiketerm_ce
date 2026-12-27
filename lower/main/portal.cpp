@@ -285,6 +285,19 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         strlcpy(lux_cell, "NA", sizeof(lux_cell));
     }
 
+    char sd_cell[128];
+    const char *sd_err_s = sd_get_error_str();
+    if (!sd_mounted()) {
+        if (sd_err_s && sd_err_s[0]) snprintf(sd_cell, sizeof(sd_cell), "<span style='color:#FF8A8A'>NO SD CARD (%s)</span>", sd_err_s);
+        else                         strlcpy(sd_cell, "<span style='color:#FF8A8A'>NO SD CARD</span>", sizeof(sd_cell));
+    } else if (sd_get_error_code() != SD_ERR_NONE) {
+        snprintf(sd_cell, sizeof(sd_cell), "<span style='color:#FF8A8A'>SD ERR (%s)</span>", sd_err_s[0] ? sd_err_s : "I/O");
+    } else if (sd_bb_is_active()) {
+        snprintf(sd_cell, sizeof(sd_cell), "<span style='color:#FF8A8A'>● REC 25Hz (%u s)</span>", (unsigned)sd_bb_remaining_s());
+    } else {
+        snprintf(sd_cell, sizeof(sd_cell), "OK (%.0f MB вільно)", sys.sd_free_mb);
+    }
+
     snprintf(b, sizeof(b),
         "<h1>ebike setup</h1>"
         "<h2>Стан</h2><table>"
@@ -299,6 +312,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<tr><td class='k'>VESC</td><td>%s</td></tr>"
         "<tr><td class='k'>RTC</td><td>%s</td></tr>"
         "<tr><td class='k'>GPS</td><td>%s</td></tr>"
+        "<tr><td class='k'>SD-карта</td><td>%s</td></tr>"
         "<tr><td class='k'>CPU Lower</td><td>%.1f%% (C0: %.1f%% / C1: %.1f%%)</td></tr>"
         "<tr><td class='k'>RAM Lower</td><td>%lu / %lu KB (%u%%) · Int %lu KB · PSRAM %lu KB</td></tr>"
         "<tr><td class='k'>Прошивка</td><td>%s</td></tr>"
@@ -314,6 +328,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         live.temp_mosfet, live.temp_motor,
         env_res_cell, env_disp_cell, env_lwr_cell, lux_cell,
         vesc_online() ? "на зв'язку" : "нема", rtc_cell, gps_cell,
+        sd_cell,
         sys.cpu_pct, sys.cpu0_pct, sys.cpu1_pct,
         (unsigned long)(used_ram / 1024), (unsigned long)(total_ram / 1024), ram_pct,
         (unsigned long)(sys.heap_int / 1024), (unsigned long)(sys.psram_free / 1024),
@@ -1187,6 +1202,7 @@ static esp_err_t api_live_get(httpd_req_t *req)
         "\"env_disp\":{\"valid\":%s,\"t\":%.1f,\"p\":%.1f,\"h\":%.1f},"
         "\"lux_valid\":%s,\"lux\":%.1f,"
         "\"pas_active\":%s,\"pas_rpm\":%.1f,"
+        "\"sd_ok\":%s,\"sd_err\":%d,\"sd_err_msg\":\"%s\","
         "\"rtc\":{\"ok\":%s,\"utc\":\"%s\",\"local\":\"%s\"},"
         "\"imu\":{\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"gx\":%.1f,\"gy\":%.1f,\"gz\":%.1f},"
         "\"ts_ms\":%llu,"
@@ -1203,13 +1219,14 @@ static esp_err_t api_live_get(httpd_req_t *req)
         thr_raw, (float)thr_permille / 10.0f, brk_raw, (float)brk_permille / 10.0f,
         headlight_is_on() ? "true" : "false", headlight_high_is_on() ? "true" : "false",
         stoplight_is_on() ? "true" : "false", turn_active(),
-        (!vesc_online() ? 100 : (live.speed_fault ? 101 : (live.temp_mosfet > 85.0f ? 5 : (live.temp_motor > 85.0f ? 6 : 0)))),
+        (!vesc_online() ? 100 : (live.speed_fault ? 101 : (live.temp_mosfet > 85.0f ? 5 : (live.temp_motor > 85.0f ? 6 : (!sd_mounted() ? 102 : (sd_get_error_code() != SD_ERR_NONE ? 103 : 0)))))),
         bme_ok ? bme_temp : 0.0f, bme_ok ? bme_press : 0.0f, bme_ok ? bme_hum : 0.0f,
         bme_ok ? "true" : "false", (unsigned)env_active,
         lwr_ok ? "true" : "false", lwr_ok ? tl : 0.0f, lwr_ok ? pl : 0.0f, lwr_ok ? hl : 0.0f,
         disp_ok ? "true" : "false", disp_ok ? td : 0.0f, disp_ok ? pd : 0.0f, disp_ok ? hd : 0.0f,
         lux_ok ? "true" : "false", lux_ok ? lux : -1.0f,
         live.pas_active ? "true" : "false", live.pas_cadence_rpm,
+        sd_mounted() ? "true" : "false", (int)sd_get_error_code(), sd_get_error_str(),
         rtc_ok ? "true" : "false", rtc_utc_s, rtc_loc_s,
         imu_ok ? imu.ax : 0.0f, imu_ok ? imu.ay : 0.0f, imu_ok ? imu.az : 0.0f,
         imu_ok ? imu.gx : 0.0f, imu_ok ? imu.gy : 0.0f, imu_ok ? imu.gz : 0.0f,
@@ -2297,7 +2314,8 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
             sys.cpu_pct, sys.cpu0_pct, sys.cpu1_pct, (unsigned long)sys.task_count,
             (unsigned long)(sys.heap_int / 1024), (unsigned long)(sys.heap_int_min / 1024),
             (unsigned long)(sys.psram_free / 1024),
-            sd_mounted() ? "MOUNTED" : "none", sys.sd_free_mb,
+            sd_mounted() ? (sd_get_error_code() != SD_ERR_NONE ? sd_get_error_str() : "MOUNTED") : "NO SD CARD",
+            sys.sd_free_mb,
             (unsigned long)sys.can_tx_err, (unsigned long)sys.can_rx_err, (unsigned long)sys.can_bus_err);
         telnet_send_str(fd, out);
     } else if (strcmp(cmd, "top") == 0) {

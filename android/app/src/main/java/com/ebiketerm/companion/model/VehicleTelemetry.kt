@@ -74,7 +74,7 @@ data class VehicleTelemetry(
     val turnLeftOn: Boolean = false,
     val turnRightOn: Boolean = false,
 
-    // Fault code (0=OK, 1..10, 100=NO VESC, 101=SPD SENS)
+    // Fault code (0=OK, 1..10, 100=NO VESC, 101=SPD SENS, 102=NO SD CARD, 103=SD ERR)
     val faultCode: Int = 0,
 
     // Controls ADC (Diagnostic)
@@ -145,6 +145,8 @@ data class VehicleTelemetry(
             10 -> "WATCHDOG"
             100 -> "NO VESC"
             101 -> "SPD SENS"
+            102 -> "NO SD CARD"
+            103 -> "SD ERR"
             else -> "FAULT ($faultCode)"
         }
 }

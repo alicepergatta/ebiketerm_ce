@@ -88,6 +88,7 @@ static lv_obj_t *lbl_ver_disp = NULL, *lbl_ver_disp_date = NULL;
 static lv_obj_t *lbl_ver_lower = NULL, *lbl_ver_lower_date = NULL;
 static lv_obj_t *lbl_ver_link = NULL;
 static lv_obj_t *lbl_ver_diag = NULL;
+static lv_obj_t *lbl_stats_hint = NULL;
 static lv_obj_t *scr_ota = NULL, *bar_ota = NULL, *lbl_ota_pct = NULL, *lbl_ota_status = NULL;
 static int s_screen = 0;   // 0 = дашборд, 1 = статистика, 2 = налаштування, 3 = версії, 4 = dev, 5 = calib, 6 = selftest, 7 = pas_calib
 static void ui_show_screen(int idx);   // forward
@@ -524,6 +525,8 @@ static const char* fault_str(uint8_t code) {
         case 10: return "WATCHDOG";
         case 100: return "NO VESC";
         case 101: return "SPD SENS";
+        case 102: return "NO SD CARD";
+        case 103: return "SD ERR";
         default: return "FAULT";
     }
 }
@@ -761,6 +764,24 @@ static void ui_tick_cb(lv_timer_t *t)
         snprintf(buf, sizeof(buf), "%s (%u)", fault_str(rx.fault_code), (unsigned)rx.fault_code);
     }
     setl(st_fault, cs_fault, buf);
+
+    if (lbl_stats_hint) {
+        static int last_sd_warn = -1;
+        int sd_warn = (online && rx.fault_code == 102) ? 1 : ((online && rx.fault_code == 103) ? 2 : 0);
+        if (sd_warn != last_sd_warn) {
+            last_sd_warn = sd_warn;
+            if (sd_warn == 1) {
+                lv_label_set_text(lbl_stats_hint, "NO SD CARD");
+                lv_obj_set_style_text_color(lbl_stats_hint, COL_RED, 0);
+            } else if (sd_warn == 2) {
+                lv_label_set_text(lbl_stats_hint, "SD CARD ERR");
+                lv_obj_set_style_text_color(lbl_stats_hint, COL_RED, 0);
+            } else {
+                lv_label_set_text(lbl_stats_hint, "+/- page | MODE next");
+                lv_obj_set_style_text_color(lbl_stats_hint, COL_GRAY, 0);
+            }
+        }
+    }
 
     // ── STATS сторінка 2: TIME, DATE (+ день тижня), GPS, WI-FI, PAS ──
     static char cs_rtc_time[16] = "", cs_rtc_date[24] = "", cs_gps[16] = "", cs_wifi[24] = "", cs_pas[16] = "";
@@ -1395,7 +1416,7 @@ static void build_stats(lv_obj_t *scr)
     lv_obj_center(trip_lbl);
 
     stats_apply_page();
-    mk_label(scr, &font_montserrat_cyr_14, COL_GRAY, LV_ALIGN_BOTTOM_MID, 0, -6, "+/- page | MODE next");
+    lbl_stats_hint = mk_label(scr, &font_montserrat_cyr_14, COL_GRAY, LV_ALIGN_BOTTOM_MID, 0, -6, "+/- page | MODE next");
 }
 
 // ── Developer Menu (Screen 4) ────────────────────────────────────────────────
@@ -1565,8 +1586,14 @@ static void blackbox_refresh(void)
         snprintf(tbuf, sizeof(tbuf), "%02d:00", s_bb_dur_min);
         lv_label_set_text(lbl_bb_timer, tbuf);
         lv_obj_set_style_text_color(lbl_bb_timer, COL_WHITE, 0);
-        lv_label_set_text(lbl_bb_status, ebt_tr(EBT_LANG_EN, STR_BB_IDLE));
-        lv_obj_set_style_text_color(lbl_bb_status, COL_GRAY, 0);
+        DisplayRxData rx_bb = display_rx_copy();
+        if (can_link_lower_online() && (rx_bb.fault_code == 102 || rx_bb.fault_code == 103)) {
+            lv_label_set_text(lbl_bb_status, fault_str(rx_bb.fault_code));
+            lv_obj_set_style_text_color(lbl_bb_status, COL_RED, 0);
+        } else {
+            lv_label_set_text(lbl_bb_status, ebt_tr(EBT_LANG_EN, STR_BB_IDLE));
+            lv_obj_set_style_text_color(lbl_bb_status, COL_GRAY, 0);
+        }
         lv_label_set_text(lbl_bb_btn, "MODE: START");
         lv_obj_set_style_text_color(lbl_bb_btn, COL_GREEN, 0);
         if (dot_bb_screen) show(dot_bb_screen, false);

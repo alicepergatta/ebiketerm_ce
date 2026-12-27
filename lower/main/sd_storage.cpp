@@ -53,6 +53,20 @@ static size_t        s_bytes   = 0;        // скільки записано в
 static volatile bool s_paused  = false;    // портал живий -> лог на паузі (див. sd_log_pause)
 static SemaphoreHandle_t s_sd_mutex = NULL;
 static int           s_io_errs = 0;
+static volatile sd_err_code_t s_err_code = SD_ERR_NONE;
+static char          s_err_msg[64] = "";
+
+static void sd_set_error(sd_err_code_t code, const char *msg) {
+    s_err_code = code;
+    if (msg && msg[0]) {
+        strlcpy(s_err_msg, msg, sizeof(s_err_msg));
+    } else {
+        s_err_msg[0] = '\0';
+    }
+}
+
+sd_err_code_t sd_get_error_code(void) { return s_err_code; }
+const char   *sd_get_error_str(void)  { return s_err_msg; }
 
 static void sd_ensure_mutex(void) {
     if (!s_sd_mutex) {
@@ -94,12 +108,16 @@ bool sd_init(void) {
 
     esp_err_t ret = esp_vfs_fat_sdmmc_mount(SD_MOUNT, &host, &slot, &mcfg, &s_card);
     if (ret != ESP_OK) {
+        char emsg[64];
+        snprintf(emsg, sizeof(emsg), "mount: %s", esp_err_to_name(ret));
+        sd_set_error(SD_ERR_NO_CARD, emsg);
         ESP_LOGE(TAG, "Монтування не вдалось (%s). Карта вставлена? Піни CLK/CMD/D0? FS=FAT?",
                  esp_err_to_name(ret));
         s_mounted = false;
         return false;
     }
     s_mounted = true;
+    sd_set_error(SD_ERR_NONE, "");
     ESP_LOGI(TAG, "Карта змонтована на %s", SD_MOUNT);
     sdmmc_card_print_info(stdout, s_card);           // тип/розмір карти в лог
     return true;
@@ -160,6 +178,7 @@ static bool sd_prune_oldest_log(void) {
         char full[80];
         snprintf(full, sizeof(full), "%s/%s", SD_MOUNT, ent->d_name);
         if (s_cur_path[0] && strcmp(full, s_cur_path) == 0) continue;
+        if (s_bb_path[0] && strcmp(full, s_bb_path) == 0) continue;
         if (oldest[0] == '\0' || sd_log_name_cmp(ent->d_name, oldest) < 0) {
             strlcpy(oldest, ent->d_name, sizeof(oldest));
         }
@@ -201,7 +220,10 @@ static void sd_open_new_file(void) {
 
     s_file = fopen(path, "w");
     if (!s_file) {
-        ESP_LOGE(TAG, "Не вдалось створити %s: errno=%d (%s)", path, errno, strerror(errno));
+        char emsg[64];
+        snprintf(emsg, sizeof(emsg), "open: errno %d (%s)", errno, strerror(errno));
+        sd_set_error(SD_ERR_OPEN_FAIL, emsg);
+        ESP_LOGE(TAG, "Не вдалось створити %s: %s", path, emsg);
         return;
     }
     strlcpy(s_cur_path, path, sizeof(s_cur_path));
@@ -224,6 +246,11 @@ static void sd_handle_io_error(const char *op) {
         }
     }
     s_io_errs++;
+    char emsg[64];
+    snprintf(emsg, sizeof(emsg), "%s: errno %d (%s)", op, err, strerror(err));
+    sd_err_code_t ecode = (strcmp(op, "fopen") == 0) ? SD_ERR_OPEN_FAIL
+                        : (strstr(op, "flush") != NULL ? SD_ERR_FLUSH_FAIL : SD_ERR_WRITE_FAIL);
+    sd_set_error(ecode, emsg);
     ESP_LOGE(TAG, "SD I/O error during %s (errno=%d: %s, err#%d)", op, err, strerror(err), s_io_errs);
     if (s_file) {
         fclose(s_file);
@@ -232,6 +259,7 @@ static void sd_handle_io_error(const char *op) {
     s_cur_path[0] = '\0';
     if (s_io_errs >= 5) {
         ESP_LOGE(TAG, "SD: 5 послідовних помилок I/O -> припиняємо запис (карта вилучена або пошкоджена)");
+        sd_set_error(SD_ERR_NO_CARD, emsg);
         s_mounted = false;
     }
 }
@@ -259,6 +287,7 @@ void sd_log_write(const char *line) {
     }
     s_bytes += (size_t)w;
     s_io_errs = 0;
+    if (s_err_code != SD_ERR_NONE) sd_set_error(SD_ERR_NONE, "");
 
     if (s_bytes >= SD_ROTATE_BYTES) {     // ротація за розміром
         sd_open_new_file();
@@ -367,8 +396,13 @@ void sd_bb_stop(void) {
 }
 
 bool sd_bb_start(uint32_t duration_s) {
-    if (!s_mounted || s_paused) {
-        ESP_LOGW(TAG, "Blackbox: SD не змонтована або лог на паузі");
+    if (!s_mounted) {
+        if (s_err_code == SD_ERR_NONE) sd_set_error(SD_ERR_NO_CARD, "NO SD CARD");
+        ESP_LOGW(TAG, "Blackbox: SD не змонтована (%s)", s_err_msg);
+        return false;
+    }
+    if (s_paused) {
+        ESP_LOGW(TAG, "Blackbox: лог на паузі (портал/OTA)");
         return false;
     }
     if (duration_s == 0) {
@@ -379,6 +413,15 @@ bool sd_bb_start(uint32_t duration_s) {
 
     if (!sd_lock(500)) return false;
     bb_close_locked();
+    // Зупиняємо звичайний 1 Гц лог на час запису Blackbox (тільки 1 відкритий файл — без race condition)
+    if (s_file) {
+        fflush(s_file);
+        fsync(fileno(s_file));
+        fclose(s_file);
+        s_file = NULL;
+        s_cur_path[0] = '\0';
+        ESP_LOGI(TAG, "Звичайний 1 Гц лог призупинено на час Blackbox");
+    }
 
     // Підчищаємо місце якщо < 16 МБ
     for (int i = 0; i < 4 && sd_free_bytes() < 16ULL * 1024ULL * 1024ULL; i++) {
@@ -398,11 +441,15 @@ bool sd_bb_start(uint32_t duration_s) {
 
     s_bb_file = fopen(s_bb_path, "w");
     if (!s_bb_file) {
-        ESP_LOGE(TAG, "Blackbox: не вдалося відкрити %s (errno=%d)", s_bb_path, errno);
+        char emsg[64];
+        snprintf(emsg, sizeof(emsg), "bb open: errno %d (%s)", errno, strerror(errno));
+        sd_set_error(SD_ERR_OPEN_FAIL, emsg);
+        ESP_LOGE(TAG, "Blackbox: не вдалося відкрити %s (%s)", s_bb_path, emsg);
         s_bb_path[0] = '\0';
         sd_unlock();
         return false;
     }
+    sd_set_error(SD_ERR_NONE, "");
     fputs(BB_CSV_HEADER, s_bb_file);
     s_bb_bytes = strlen(BB_CSV_HEADER);
     s_bb_rows  = 0;
@@ -450,11 +497,19 @@ static void sd_bb_write_sample(void) {
             s_bb_bytes += w;
             s_bb_rows = s_bb_rows + 1;
             if ((s_bb_rows % 25) == 0) {
-                fflush(s_bb_file);
-                fsync(fileno(s_bb_file));
+                if (fflush(s_bb_file) != 0 || fsync(fileno(s_bb_file)) != 0) {
+                    char emsg[64];
+                    snprintf(emsg, sizeof(emsg), "bb flush: errno %d (%s)", errno, strerror(errno));
+                    sd_set_error(SD_ERR_FLUSH_FAIL, emsg);
+                    ESP_LOGE(TAG, "Blackbox flush err (%s) -> auto-stop", emsg);
+                    bb_close_locked();
+                }
             }
         } else {
-            ESP_LOGE(TAG, "Blackbox write err -> auto-stop");
+            char emsg[64];
+            snprintf(emsg, sizeof(emsg), "bb write: errno %d (%s)", errno, strerror(errno));
+            sd_set_error(SD_ERR_WRITE_FAIL, emsg);
+            ESP_LOGE(TAG, "Blackbox write err (%s) -> auto-stop", emsg);
             bb_close_locked();
         }
     }
@@ -467,7 +522,10 @@ static void sd_log_task(void *arg) {
     while (true) {
         if (s_mounted && !s_paused) {   // портал живий -> не збираємо й не пишемо
             if (s_bb_active) {
+                // Під час запису Blackbox звичайний 1 Гц лог на паузі (один відкритий файл)
                 sd_bb_write_sample();
+                vTaskDelay(pdMS_TO_TICKS(40));
+                continue;
             }
             int64_t now_us = esp_timer_get_time();
             if (now_us - last_1hz_us >= 1000000LL) {

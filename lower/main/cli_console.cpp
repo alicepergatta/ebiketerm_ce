@@ -189,7 +189,7 @@ static int cmd_status(int argc, char **argv)
            (unsigned long)sys.heap_int, (unsigned long)sys.heap_int_min, (unsigned long)sys.psram_free);
     printf("        Heap: %lu B (min: %lu B) | SD: %s (free: %.1f MB) | CAN: tx=%lu rx=%lu bus=%lu missed=%lu\n",
            (unsigned long)sys.heap_free, (unsigned long)sys.heap_min,
-           sd_mounted() ? "MOUNTED" : "none",
+           sd_mounted() ? (sd_get_error_code() != SD_ERR_NONE ? sd_get_error_str() : "MOUNTED") : "NO SD CARD",
            sys.sd_free_mb,
            (unsigned long)sys.can_tx_err, (unsigned long)sys.can_rx_err, (unsigned long)sys.can_bus_err, (unsigned long)sys.can_rx_missed);
     printf("--------------------------------------------------\n\n");
@@ -544,9 +544,16 @@ static int cmd_bind(int argc, char **argv)
 static int cmd_sd(int argc, char **argv)
 {
     if (argc < 2 || strcasecmp(argv[1], "status") == 0) {
-        printf("SD Storage: %s\n", sd_mounted() ? "MOUNTED" : "UNMOUNTED / NONE");
+        printf("SD Storage: %s\n", sd_mounted() ? "MOUNTED" : "NO SD CARD");
+        if (sd_get_error_code() != SD_ERR_NONE) {
+            printf("SD Error:   %s (code=%d)\n", sd_get_error_str(), (int)sd_get_error_code());
+        }
         if (sd_mounted()) {
             printf("Free Space: %.2f MB\n", (float)sd_free_bytes() / (1024.0f * 1024.0f));
+            if (sd_bb_is_active()) {
+                printf("Blackbox:   RECORDING (%u s left, %lu rows)\n",
+                       (unsigned)sd_bb_remaining_s(), (unsigned long)sd_bb_rows());
+            }
         }
         return 0;
     }

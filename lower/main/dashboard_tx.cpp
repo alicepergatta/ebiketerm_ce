@@ -102,6 +102,10 @@ static void tx_task(void *arg)
                 fault = 5;   // OVERTEMP FET
             } else if (live.temp_motor > 85.0f) {
                 fault = 6;   // OVERTEMP MOT
+            } else if (!sd_mounted()) {
+                fault = 102; // NO SD CARD
+            } else if (sd_get_error_code() != SD_ERR_NONE) {
+                fault = 103; // SD ERR
             }
             in.fault_code = fault;
             in.link = (vesc_online() ? EBT_LINK_VESC_OK : 0)
