@@ -60,9 +60,11 @@ void backlight_init(void) {
 void backlight_set(uint8_t pct) {
     if (pct > 100) pct = 100;
     s_manual_pct = pct;
-    s_current_pct = pct;
-    ledc_set_duty(BL_MODE, BL_CH, pct_to_duty(pct));
-    ledc_update_duty(BL_MODE, BL_CH);
+    if (!s_dimmed) {
+        s_current_pct = pct;
+        ledc_set_duty(BL_MODE, BL_CH, pct_to_duty(pct));
+        ledc_update_duty(BL_MODE, BL_CH);
+    }
 }
 
 uint8_t backlight_get(void) {
@@ -83,6 +85,10 @@ bool backlight_get_auto(void) {
 
 void screensaver_set_timeout(uint16_t s) {
     s_timeout_s = s;
+    s_last_active_us = esp_timer_get_time();
+    if (s == 0 && s_dimmed) {
+        s_dimmed = false;
+    }
 }
 
 void screensaver_wake(void) {

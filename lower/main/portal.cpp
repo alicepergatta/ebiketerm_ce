@@ -2461,7 +2461,7 @@ static void telnet_task(void *arg)
     a.sin_family = AF_INET;
     a.sin_port = htons(23);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(srv, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(srv, 1) < 0) {
+    if (bind(srv, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(srv, 2) < 0) {
         close(srv);
         s_telnet_task = NULL;
         vTaskDelete(NULL);
@@ -2471,13 +2471,28 @@ static void telnet_task(void *arg)
     setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ESP_LOGI(TAG, "TCP Debug Console listening on port 23");
 
+    int pending_cli = -1;
     while (s_sta_up) {
-        struct sockaddr_in from = {};
-        socklen_t flen = sizeof(from);
-        int cli = accept(srv, (struct sockaddr *)&from, &flen);
-        if (cli < 0) continue;
+        int cli = -1;
+        if (pending_cli >= 0) {
+            cli = pending_cli;
+            pending_cli = -1;
+        } else {
+            struct sockaddr_in from = {};
+            socklen_t flen = sizeof(from);
+            cli = accept(srv, (struct sockaddr *)&from, &flen);
+            if (cli < 0) continue;
+        }
 
-        struct timeval cli_tv = { .tv_sec = 0, .tv_usec = 50000 }; // 50 мс для швидкого дрейну логів
+        // TCP keepalive: виявляє "напіввідкритий" (half-open) сокет за ~30 с після обриву Wi-Fi/сну ПК
+        int ka_en = 1, ka_idle = 15, ka_intvl = 5, ka_cnt = 3, nodelay = 1;
+        setsockopt(cli, SOL_SOCKET,  SO_KEEPALIVE,  &ka_en,    sizeof(ka_en));
+        setsockopt(cli, IPPROTO_TCP, TCP_KEEPIDLE,  &ka_idle,  sizeof(ka_idle));
+        setsockopt(cli, IPPROTO_TCP, TCP_KEEPINTVL, &ka_intvl, sizeof(ka_intvl));
+        setsockopt(cli, IPPROTO_TCP, TCP_KEEPCNT,   &ka_cnt,   sizeof(ka_cnt));
+        setsockopt(cli, IPPROTO_TCP, TCP_NODELAY,   &nodelay,  sizeof(nodelay));
+
+        struct timeval cli_tv = { .tv_sec = 0, .tv_usec = 50000 }; // 50 мс страховка
         setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &cli_tv, sizeof(cli_tv));
         if (!s_telnet_log_mux) s_telnet_log_mux = xSemaphoreCreateMutex();
         if (!s_telnet_log_buf) s_telnet_log_buf = xStreamBufferCreate(4096, 1);
@@ -2495,18 +2510,62 @@ static void telnet_task(void *arg)
         int len = 0;
         int iac_state = 0; // 0=normal, 1=got IAC (0xFF), 2=skip option byte (WILL/WONT/DO/DONT)
         static char drain[256];
+        int64_t last_rx_us = esp_timer_get_time();
+        const int64_t IDLE_TIMEOUT_US = 600LL * 1000000LL; // 10 хв бездіяльності (коли нема стрімів)
+
         while (s_sta_up) {
             if (s_telnet_pas_stream) {
                 telnet_drain_pas(cli);
             }
             if (s_telnet_log_stream && s_telnet_log_buf) {
                 size_t got;
+                bool send_err = false;
                 while ((got = xStreamBufferReceive(s_telnet_log_buf, drain, sizeof(drain), 0)) > 0) {
                     if (send(cli, drain, got, MSG_DONTWAIT) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                        send_err = true;
                         break;
                     }
                 }
+                if (send_err) break;
             }
+
+            // Слухаємо ОДНОЧАСНО клієнта (cli) і серверний сокет (srv):
+            // якщо прийшло нове підключення, стару (можливо завислу) сесію коректно закриваємо.
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(cli, &rfds);
+            FD_SET(srv, &rfds);
+            int maxfd = (cli > srv) ? cli : srv;
+            struct timeval sel_tv = { .tv_sec = 0, .tv_usec = 50000 }; // 50 мс
+            int sr = select(maxfd + 1, &rfds, NULL, NULL, &sel_tv);
+            if (sr < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (sr == 0) {
+                if (!s_telnet_log_stream && !s_telnet_pas_stream &&
+                    (esp_timer_get_time() - last_rx_us) > IDLE_TIMEOUT_US) {
+                    const char *msg = "\r\nIdle timeout (10m), closing.\r\n";
+                    send(cli, msg, strlen(msg), MSG_DONTWAIT);
+                    ESP_LOGI(TAG, "Telnet idle timeout — closing session");
+                    break;
+                }
+                continue;
+            }
+            if (FD_ISSET(srv, &rfds)) {
+                struct sockaddr_in nfrom = {};
+                socklen_t nflen = sizeof(nfrom);
+                int ncli = accept(srv, (struct sockaddr *)&nfrom, &nflen);
+                if (ncli >= 0) {
+                    const char *msg = "\r\nSession preempted by new connection.\r\n";
+                    send(cli, msg, strlen(msg), MSG_DONTWAIT);
+                    ESP_LOGI(TAG, "Telnet: new client connected, preempting old session");
+                    pending_cli = ncli;
+                    break;
+                }
+            }
+            if (!FD_ISSET(cli, &rfds)) continue;
+
             char rx[64];
             int n = recv(cli, rx, sizeof(rx), 0);
             if (n == 0) break;
@@ -2514,6 +2573,7 @@ static void telnet_task(void *arg)
                 if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
                 break;
             }
+            last_rx_us = esp_timer_get_time();
             bool quit = false;
             for (int i = 0; i < n; i++) {
                 uint8_t u = (uint8_t)rx[i];
@@ -2578,6 +2638,7 @@ static void telnet_task(void *arg)
         close(cli);
     }
 
+    if (pending_cli >= 0) close(pending_cli);
     close(srv);
     s_telnet_task = NULL;
     vTaskDelete(NULL);

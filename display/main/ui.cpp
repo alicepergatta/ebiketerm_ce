@@ -142,6 +142,7 @@ enum SetType { ST_TOGGLE, ST_VALUE, ST_ACTION, ST_CHOICE };
 enum SetId {
     SET_LANG = 0,
     SET_BRIGHT,
+    SET_SCREENSAVER,
     SET_THR_SRC,
     SET_SPEED_SRC,
     SET_ENV_SRC,
@@ -174,6 +175,9 @@ static const char *const lang_opts[] = { "ENG", "УКР" };
 static const char *const speed_opts[] = { "VESC", "Sensor", "Hybrid" };
 // джерело ENV-сенсора (BME280): 0 = Auto (Disp->Lower), 1 = Disp, 2 = Lower, 3 = Mean
 static const char *const env_opts[]   = { "Auto", "Disp", "Lower", "Mean" };
+// таймаут скрінсейвера: 0 = OFF, 1 = 30s, 2 = 1m, 3 = 2m, 4 = 5m, 5 = 10m
+static const char *const ss_opts[]    = { "OFF", "30s", "1m", "2m", "5m", "10m" };
+static const uint16_t    ss_sec_tbl[] = { 0, 30, 60, 120, 300, 600 };
 
 struct DispSettings {
     int thr_src     = SRC_DISPLAY;  // джерело газу/гальма (див. ThrSrc)
@@ -198,6 +202,7 @@ struct DispSettings {
     int speed_src         = 0;     // 0 = VESC, 1 = Sensor, 2 = Hybrid (ТІЛЬКИ В КІНЕЦЬ!)
     int lower_bt          = 1;     // 0 = off, 1 = on (BLE низу, ТІЛЬКИ В КІНЕЦЬ!)
     int env_src           = 0;     // 0 = Auto, 1 = Display, 2 = Lower, 3 = Mean (ТІЛЬКИ В КІНЕЦЬ!)
+    int ss_timeout        = 2;     // 0=OFF, 1=30s, 2=1m, 3=2m, 4=5m, 5=10m (ТІЛЬКИ В КІНЕЦЬ!)
 };
 static DispSettings g_set;
 
@@ -213,9 +218,10 @@ struct SetItem {
     int         nopts;
 };
 static SetItem s_items[] = {
-    { SET_LANG,      "Language",      "Мова",          ST_CHOICE, &g_set.lang,        0, 1,    1,   "",   lang_opts,   2 },
-    { SET_BRIGHT,    "Brightness",    "Яскравість",    ST_CHOICE, &g_set.brightness,  0, 10,   1,   "",   bright_opts, 11 },
-    { SET_THR_SRC,   "Throttle src",  "Джерело газу",  ST_CHOICE, &g_set.thr_src,     0, 2,    1,   "",   src_opts,    3 },
+    { SET_LANG,        "Language",      "Мова",          ST_CHOICE, &g_set.lang,        0, 1,    1,   "",   lang_opts,   2 },
+    { SET_BRIGHT,      "Brightness",    "Яскравість",    ST_CHOICE, &g_set.brightness,  0, 10,   1,   "",   bright_opts, 11 },
+    { SET_SCREENSAVER, "Screensaver",   "Скрінсейвер",   ST_CHOICE, &g_set.ss_timeout,  0, 5,    1,   "",   ss_opts,     6 },
+    { SET_THR_SRC,     "Throttle src",  "Джерело газу",  ST_CHOICE, &g_set.thr_src,     0, 2,    1,   "",   src_opts,    3 },
     { SET_SPEED_SRC, "Speed src",     "Спідометр",     ST_CHOICE, &g_set.speed_src,   0, 2,    1,   "",   speed_opts,  3 },
     { SET_ENV_SRC,   "ENV sensor",    "Датчик ENV",    ST_CHOICE, &g_set.env_src,     0, 3,    1,   "",   env_opts,    4 },
     { SET_PAS_CALIB, "PAS calib",     "Калібр. PAS",   ST_ACTION, nullptr,            0, 0,    0,   "",   nullptr,     0 },
@@ -279,6 +285,12 @@ static void disp_apply_brightness(void) {
     }
 }
 
+static void disp_apply_screensaver(void) {
+    int idx = g_set.ss_timeout;
+    if (idx < 0 || idx >= (int)(sizeof(ss_sec_tbl) / sizeof(ss_sec_tbl[0]))) idx = 2;
+    screensaver_set_timeout(ss_sec_tbl[idx]);
+}
+
 static void disp_settings_load(void) {
     nvs_handle_t h;
     if (nvs_open("disp", NVS_READONLY, &h) != ESP_OK) return;   // ще не збережено -> дефолти
@@ -311,6 +323,7 @@ static void disp_settings_load(void) {
     g_set.turn      = 0;
     g_set.brake_sig = 0;
     disp_apply_brightness();
+    disp_apply_screensaver();
 
     CtrlCalib cc = {
         .thr_min = g_set.disp_thr_min,
@@ -326,6 +339,7 @@ static void disp_settings_load(void) {
 }
 static void disp_settings_save(void) {
     disp_apply_brightness();
+    disp_apply_screensaver();
     // Негайно передаємо новий стан авто-світла, спідометра та ENV на нижню плату
     uint8_t buf[8];
     ebt_settings_wr_t sw = { (uint8_t)EBT_SET_AUTOLIGHT, (uint32_t)(g_set.autolight != 0) };
@@ -378,6 +392,7 @@ void ui_set_brightness(int choice) {
     if (choice > 10) choice = 10;
     g_set.brightness = choice;
     disp_apply_brightness();
+    disp_apply_screensaver();
     disp_settings_save();
     if (s_screen == 2) settings_refresh();
     lvgl_port_unlock();
@@ -1172,11 +1187,19 @@ static void ui_tick_cb(lv_timer_t *t)
         show(lbl_cruise_target, false);
     }
 
-    // ── скрінсейвер ──
-    bool moving   = online && rx.speed_kmh > 0.5f;
-    bool throttle = throttle_permille_last() > 0;   // кеш — без блокуючого ADC у рендер-задачі
-    bool buttons  = any_button_down();
-    screensaver_tick(moving || throttle || buttons);
+    // ── скрінсейвер (працює на всіх екранах, окрім тесту дисплея s_screen==6) ──
+    // Гістерезис/антидребезг на швидкість і газ, щоб 1-LSB шум АЦП або одиничний глітч не будив екран.
+    static uint8_t s_move_cnt = 0;
+    static uint8_t s_thr_cnt  = 0;
+    bool moving_raw   = online && rx.speed_kmh > 1.5f;
+    bool throttle_raw = (throttle_permille_last() > 25) || (online && rx.lower_thr_pm > 25);
+    s_move_cnt = moving_raw   ? (uint8_t)(s_move_cnt < 10 ? s_move_cnt + 1 : 10) : 0;
+    s_thr_cnt  = throttle_raw ? (uint8_t)(s_thr_cnt  < 10 ? s_thr_cnt  + 1 : 10) : 0;
+    bool moving   = (s_move_cnt >= 3);      // ~100 мс стабільного руху
+    bool throttle = (s_thr_cnt  >= 2);      // ~66 мс натиснутого газу (>2.5%)
+    bool buttons  = any_button_down();      // 30 мс апаратний антидребезг із buttons_task
+    bool selftest = (s_screen == 6);        // під час Display Test екран не гасимо
+    screensaver_tick(moving || throttle || buttons || selftest);
 
     static uint32_t s_sub_tick = 0;
     s_sub_tick++;
@@ -2476,6 +2499,7 @@ static void ui_show_screen(int idx)
     if (prev_screen == 6 && idx != 6) {
         // Відновити яскравість екрана при виході з тесту екрана
         disp_apply_brightness();
+    disp_apply_screensaver();
     }
     lv_obj_t *s = (idx == 8) ? scr_blackbox : (idx == 7) ? scr_pas_calib : (idx == 6) ? scr_selftest : (idx == 5) ? scr_calib : (idx == 4) ? scr_dev : (idx == 3) ? scr_version : (idx == 2) ? scr_settings : (idx == 1) ? scr_stats : scr_dash;
     lv_scr_load(s);

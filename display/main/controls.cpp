@@ -98,11 +98,11 @@ static const BtnDef s_btns[] = {
 };
 #define NBTN (int)(sizeof(s_btns)/sizeof(s_btns[0]))
 
-// true, якщо ЗАРАЗ натиснута будь-яка кнопка (для пробудження скрінсейвера).
+static volatile bool s_any_btn_debounced = false;
+
+// true, якщо ЗАРАЗ натиснута будь-яка кнопка (з 30 мс антидребезгом — без хибних пробуджень від EMI).
 bool any_button_down(void) {
-    for (int i = 0; i < NBTN; i++)
-        if (gpio_get_level((gpio_num_t)s_btns[i].gpio) == 0) return true;
-    return false;
+    return s_any_btn_debounced;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -171,6 +171,11 @@ static void buttons_task(void *arg) {
                 }
             }
         }
+        bool any_now = false;
+        for (int i = 0; i < NBTN; i++) {
+            if (pressed[i]) { any_now = true; break; }
+        }
+        s_any_btn_debounced = any_now;
         screenshot_remote_poll();
         vTaskDelay(pdMS_TO_TICKS(BTN_POLL_MS));
     }

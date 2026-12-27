@@ -298,7 +298,7 @@ static void bme280_task(void *pvParameters) {
 
 void bme280_start(void) {
     bme280_init();
-    xTaskCreatePinnedToCore(bme280_task, "env_sens", 3072, NULL, 4, NULL, 0); // CORE 0: низький пріоритет
+    xTaskCreatePinnedToCore(bme280_task, "env_sens", 4096, NULL, 4, NULL, 0); // CORE 0: низький пріоритет (+1 КБ запасу під I2C reset)
 }
 
 bool bme280_get_data(float *out_temp_c, float *out_press_hpa, float *out_humidity_pct) {

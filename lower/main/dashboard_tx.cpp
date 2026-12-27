@@ -35,6 +35,17 @@ void dashboard_tx_pause(bool pause)
     s_tx_paused = pause;
 }
 
+uint8_t system_get_fault_code(const EbikeLive &live)
+{
+    if (!vesc_online())                       return 100; // VESC OFFLINE
+    if (live.speed_fault)                     return 101; // SPEED SENSOR FAULT
+    if (live.temp_mosfet > 85.0f)             return 5;   // OVERTEMP FET
+    if (live.temp_motor  > 85.0f)             return 6;   // OVERTEMP MOT
+    if (!sd_mounted())                        return 102; // NO SD CARD
+    if (sd_get_error_code() != SD_ERR_NONE)   return 103; // SD ERR
+    return 0;
+}
+
 static void tx_task(void *arg)
 {
     uint8_t hb = 0;
@@ -93,21 +104,7 @@ static void tx_task(void *arg)
             in.ind = ind;
             in.pas_level = live.pas_active ? 1 : 0;
             
-            uint8_t fault = 0;
-            if (!vesc_online()) {
-                fault = 100; // VESC OFFLINE
-            } else if (live.speed_fault) {
-                fault = 101; // SPEED SENSOR FAULT
-            } else if (live.temp_mosfet > 85.0f) {
-                fault = 5;   // OVERTEMP FET
-            } else if (live.temp_motor > 85.0f) {
-                fault = 6;   // OVERTEMP MOT
-            } else if (!sd_mounted()) {
-                fault = 102; // NO SD CARD
-            } else if (sd_get_error_code() != SD_ERR_NONE) {
-                fault = 103; // SD ERR
-            }
-            in.fault_code = fault;
+            in.fault_code = system_get_fault_code(live);
             in.link = (vesc_online() ? EBT_LINK_VESC_OK : 0)
                     | (portal_active() ? EBT_LINK_PORTAL_ON : 0)
                     | (EbikeData::instance().getSettings().reverse_enabled ? EBT_LINK_REVERSE_ENABLED : 0)

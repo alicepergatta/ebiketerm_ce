@@ -22,6 +22,8 @@
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "can_link.h"
+#include "dashboard_tx.h"
+#include "driver/twai.h"
 #include "ebt_enums.h"
 #include "ble_server.h"
 #include "speed_sensor.h"
@@ -32,8 +34,8 @@ static const char *TAG = "SD";
 
 #define SD_MOUNT        "/sdcard"
 #define SD_ROTATE_BYTES (256 * 1024)        // 256 КіБ -> новий файл
-#define SD_CSV_HEADER   "time,gps_fix,lat,lon,speed,voltage,current,power,erpm,t_fet,t_mot,t_amb_lwr,press_lwr,hum_lwr,wh,soc,mode,lux,t_amb_disp,press_disp,hum_disp,uptime_lwr_s,uptime_disp_s,rst_lwr,rst_disp\n"
-#define BB_CSV_HEADER   "t_ms,speed,sens_spd,v,i,p,erpm,duty,mode,brake,thr_pct,brk_pct,t_fet,t_mot,pas_act,pas_dir,pas_rpm,ax,ay,az,gx,gy,gz\n"
+#define SD_CSV_HEADER   "time,gps_fix,lat,lon,speed,voltage,current,power,erpm,t_fet,t_mot,t_amb_lwr,press_lwr,hum_lwr,wh,soc,mode,lux,t_amb_disp,press_disp,hum_disp,uptime_lwr_s,uptime_disp_s,rst_lwr,rst_disp,fault,can_tx_err,can_rx_err,can_bus_err\n"
+#define BB_CSV_HEADER   "t_ms,speed,sens_spd,v,i,p,erpm,duty,mode,brake,thr_pct,brk_pct,t_fet,t_mot,pas_act,pas_dir,pas_rpm,ax,ay,az,gx,gy,gz,fault,can_bus_err\n"
 #define BB_MAX_SEC      600u
 #define BB_MAX_BYTES    (8u * 1024u * 1024u)
 
@@ -477,9 +479,13 @@ static void sd_bb_write_sample(void) {
     float thr_pct = (float)lower_throttle_permille() * 0.1f;
     float brk_pct = (float)lower_brake_permille() * 0.1f;
 
-    char line[256];
+    twai_status_info_t tw = {};
+    twai_get_status_info(&tw);
+    uint8_t fault = system_get_fault_code(d);
+
+    char line[288];
     int n = snprintf(line, sizeof(line),
-        "%lu,%.1f,%.1f,%.2f,%.2f,%.0f,%.0f,%.3f,%u,%d,%.1f,%.1f,%.1f,%.1f,%d,%d,%.1f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f\n",
+        "%lu,%.1f,%.1f,%.2f,%.2f,%.0f,%.0f,%.3f,%u,%d,%.1f,%.1f,%.1f,%.1f,%d,%d,%.1f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%u,%lu\n",
         (unsigned long)t_ms,
         d.speed_kmh, SpeedSensor::instance().getSpeedKmh(),
         d.voltage, d.current, d.power, d.erpm, d.duty,
@@ -487,7 +493,8 @@ static void sd_bb_write_sample(void) {
         thr_pct, brk_pct,
         d.temp_mosfet, d.temp_motor,
         pd.active ? 1 : 0, (int)pd.dir, pd.cadence_rpm,
-        imu.ax, imu.ay, imu.az, imu.gx, imu.gy, imu.gz);
+        imu.ax, imu.ay, imu.az, imu.gx, imu.gy, imu.gz,
+        (unsigned)fault, (unsigned long)tw.bus_error_count);
     if (n <= 0) return;
 
     if (!sd_lock(100)) return;
@@ -517,7 +524,7 @@ static void sd_bb_write_sample(void) {
 }
 
 static void sd_log_task(void *arg) {
-    char row[384];
+    char row[448];
     int64_t last_1hz_us = 0;
     while (true) {
         if (s_mounted && !s_paused) {   // портал живий -> не збираємо й не пишемо
@@ -571,8 +578,12 @@ static void sd_log_task(void *arg) {
             const char *rst_lwr = ebt_reset_reason_str((uint8_t)esp_reset_reason());
             const char *rst_disp = scr_ok ? ebt_reset_reason_str(display_reset_reason()) : "OFF";
 
+            twai_status_info_t tw = {};
+            twai_get_status_info(&tw);
+            uint8_t fault = system_get_fault_code(d);
+
             snprintf(row, sizeof(row),
-                "%02d:%02d:%02d,%d,%.6f,%.6f,%.1f,%.1f,%.1f,%.0f,%.0f,%.0f,%.0f,%s,%.1f,%d,%d,%s,%s,%llu,%lu,%s,%s",
+                "%02d:%02d:%02d,%d,%.6f,%.6f,%.1f,%.1f,%.1f,%.0f,%.0f,%.0f,%.0f,%s,%.1f,%d,%d,%s,%s,%llu,%lu,%s,%s,%u,%lu,%lu,%lu",
                 have ? t.hour : 0, have ? t.min : 0, have ? t.sec : 0,
                 gps_fix ? 1 : 0, lat, lon,
                 d.speed_kmh, d.voltage, d.current, d.power, d.erpm,
@@ -581,7 +592,11 @@ static void sd_log_task(void *arg) {
                 d.total_wh, d.battery_percent, d.current_mode,
                 lux_buf, disp_buf,
                 (unsigned long long)up_lwr, (unsigned long)up_disp,
-                rst_lwr, rst_disp);
+                rst_lwr, rst_disp,
+                (unsigned)fault,
+                (unsigned long)tw.tx_error_counter,
+                (unsigned long)tw.rx_error_counter,
+                (unsigned long)tw.bus_error_count);
 
             sd_log_write(row);
             sd_log_flush();                 // ~1 раз/сек -> макс. втрата = 1 рядок

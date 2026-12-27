@@ -20,6 +20,7 @@
 #include "config.h"
 #include "ebike_data.h"
 #include "can_link.h"
+#include "dashboard_tx.h"
 #include "bme280.h"
 #include "sys_metrics.h"
 #include "ebt_can_ids.h"
@@ -239,21 +240,7 @@ static void pack_telemetry(BleTelemetryPacket *p)
     p->battery_pct = live.battery_percent;
     p->ride_mode = live.current_mode;
 
-    uint8_t fault = 0;
-    if (!vesc_online()) {
-        fault = 100; // VESC OFFLINE
-    } else if (live.speed_fault) {
-        fault = 101; // SPEED SENSOR FAULT
-    } else if (live.temp_mosfet > 85.0f) {
-        fault = 5;   // OVERTEMP FET
-    } else if (live.temp_motor > 85.0f) {
-        fault = 6;   // OVERTEMP MOT
-    } else if (!sd_mounted()) {
-        fault = 102; // NO SD CARD
-    } else if (sd_get_error_code() != SD_ERR_NONE) {
-        fault = 103; // SD ERR
-    }
-    p->fault_code = fault;
+    p->fault_code = system_get_fault_code(live);
 
     uint8_t flags = 0;
     if (headlight_is_on())      flags |= (1 << 0);
