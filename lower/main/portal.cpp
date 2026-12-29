@@ -372,17 +372,52 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<p class='warn'>RTC тримає UTC; тут лише зсув для показу. "
         "Синхронізація з GPS — кнопка в розділі «Дії» нижче "
         "(окрема форма: вкладати форму у форму не можна).</p>"
-        "<label><span>Скрінсейвер, хв (0=off)</span><input name='ss' type='number' step='any' value='%u'></label>"
-        "<label><span>WS2812 RGB (0-255)</span><div style='display:flex;gap:6px'>"
-        "<input name='rgb_r' type='number' min='0' max='255' value='%u' placeholder='R' style='width:33%%'>"
-        "<input name='rgb_g' type='number' min='0' max='255' value='%u' placeholder='G' style='width:33%%'>"
-        "<input name='rgb_b' type='number' min='0' max='255' value='%u' placeholder='B' style='width:33%%'></div></label>",
+        "<label><span>Скрінсейвер, хв (0=off)</span><input name='ss' type='number' step='any' value='%u'></label>",
         (int)st.tz_offset_min,
         st.tz_dst_mode == 0 ? " selected" : "",
         st.tz_dst_mode == 1 ? " selected" : "",
         st.tz_dst_mode == 2 ? " selected" : "",
-        (unsigned)st.screensaver_timeout_min,
+        (unsigned)st.screensaver_timeout_min);
+    httpd_resp_sendstr_chunk(req, b);
+
+    snprintf(b, sizeof(b),
+        "<h2>Адресна підсвітка (WS2812)</h2>"
+        "<label><span>WLED1 (рама) режим</span><select name='w1_m'>"
+        "<option value='0'%s>Вимкнено</option>"
+        "<option value='1'%s>Статичний RGB</option>"
+        "<option value='2'%s>Переливання (Rainbow)</option>"
+        "<option value='3'%s>Новорічна гірлянда</option>"
+        "<option value='4'%s>Дихання (Breathe)</option></select></label>"
+        "<label><span>WLED1 діодів (1..120)</span><input name='w1_n' type='number' min='1' max='120' value='%u'></label>"
+        "<label><span>WLED1 яскравість, %%</span><input name='w1_b' type='number' min='5' max='100' value='%u'></label>"
+        "<label><span>WLED1 Static RGB</span><div style='display:flex;gap:6px'>"
+        "<input name='rgb_r' type='number' min='0' max='255' value='%u' placeholder='R' style='width:33%%'>"
+        "<input name='rgb_g' type='number' min='0' max='255' value='%u' placeholder='G' style='width:33%%'>"
+        "<input name='rgb_b' type='number' min='0' max='255' value='%u' placeholder='B' style='width:33%%'></div></label>",
+        st.wled1_mode == 0 ? " selected" : "",
+        st.wled1_mode == 1 ? " selected" : "",
+        st.wled1_mode == 2 ? " selected" : "",
+        st.wled1_mode == 3 ? " selected" : "",
+        st.wled1_mode == 4 ? " selected" : "",
+        (unsigned)st.wled1_count, (unsigned)st.wled1_bright,
         (unsigned)st.ws2812_r, (unsigned)st.ws2812_g, (unsigned)st.ws2812_b);
+    httpd_resp_sendstr_chunk(req, b);
+
+    snprintf(b, sizeof(b),
+        "<label><span>WLED2 (задній) режим</span><select name='w2_m'>"
+        "<option value='0'%s>Вимкнено</option>"
+        "<option value='1'%s>Матриця 8x8 (Серце/Стоп/Пов.)</option>"
+        "<option value='2'%s>Простий задній стоп</option></select></label>"
+        "<label><span>WLED2 діодів (для простого стопу, 1..64)</span><input name='w2_n' type='number' min='1' max='64' value='%u'></label>"
+        "<label><span>WLED2 яскравість, %%</span><input name='w2_b' type='number' min='5' max='100' value='%u'></label>"
+        "<label><span>Матриця 8x8 розводка</span><select name='w2_z'>"
+        "<option value='1'%s>Змійка (Zigzag)</option>"
+        "<option value='0'%s>Рядкова (Progressive)</option></select></label>",
+        st.wled2_mode == 0 ? " selected" : "",
+        st.wled2_mode == 1 ? " selected" : "",
+        st.wled2_mode == 2 ? " selected" : "",
+        (unsigned)st.wled2_count, (unsigned)st.wled2_bright,
+        st.wled2_zigzag ? " selected" : "", !st.wled2_zigzag ? " selected" : "");
     httpd_resp_sendstr_chunk(req, b);
 
     snprintf(b, sizeof(b),
@@ -519,6 +554,28 @@ static esp_err_t save_post(httpd_req_t *req)
     uint8_t rgb_b = (uint8_t)form_int(body, "rgb_b", st.ws2812_b);
     d.setWs2812Color(rgb_r, rgb_g, rgb_b);
     ws2812_set_color(rgb_r, rgb_g, rgb_b);
+
+    uint8_t w1_m = (uint8_t)form_int(body, "w1_m", st.wled1_mode);
+    uint8_t w1_n = (uint8_t)form_int(body, "w1_n", st.wled1_count);
+    uint8_t w1_b = (uint8_t)form_int(body, "w1_b", st.wled1_bright);
+    uint8_t w2_m = (uint8_t)form_int(body, "w2_m", st.wled2_mode);
+    uint8_t w2_n = (uint8_t)form_int(body, "w2_n", st.wled2_count);
+    uint8_t w2_b = (uint8_t)form_int(body, "w2_b", st.wled2_bright);
+    uint8_t w2_z = (uint8_t)form_int(body, "w2_z", st.wled2_zigzag);
+    d.setWledConfig(w1_m, w1_n, w1_b, w2_m, w2_n, w2_b, w2_z);
+    {
+        EbikeSettings nst = d.getSettings();
+        ws2812_cfg_t wcfg = {
+            .wled1_mode   = nst.wled1_mode,
+            .wled1_count  = nst.wled1_count,
+            .wled1_bright = nst.wled1_bright,
+            .wled2_mode   = nst.wled2_mode,
+            .wled2_count  = nst.wled2_count,
+            .wled2_bright = nst.wled2_bright,
+            .wled2_zigzag = nst.wled2_zigzag,
+        };
+        ws2812_set_config(&wcfg);
+    }
 
     d.setPasDirConfig(
         (uint8_t)form_int(body, "pas_mag", st.pas_magnets),
@@ -2437,6 +2494,47 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
         s_telnet_log_stream = false;
         esp_log_level_set("GPS", ESP_LOG_WARN);
         telnet_send_str(fd, "Live log stream OFF.\r\n");
+    } else if (strcmp(cmd, "wled") == 0 || strncmp(cmd, "wled ", 5) == 0) {
+        EbikeData &d = EbikeData::instance();
+        EbikeSettings st = d.getSettings();
+        if (strncmp(cmd, "wled ", 5) == 0) {
+            int ch = 0, m = -1, cnt = -1, br = -1;
+            int got = sscanf(cmd + 5, "%d %d %d %d", &ch, &m, &cnt, &br);
+            if (got >= 2 && (ch == 1 || ch == 2)) {
+                if (ch == 1) {
+                    if (m >= 0)   st.wled1_mode   = (uint8_t)m;
+                    if (cnt >= 1) st.wled1_count  = (uint8_t)cnt;
+                    if (br >= 5)  st.wled1_bright = (uint8_t)br;
+                } else {
+                    if (m >= 0)   st.wled2_mode   = (uint8_t)m;
+                    if (cnt >= 1) st.wled2_count  = (uint8_t)cnt;
+                    if (br >= 5)  st.wled2_bright = (uint8_t)br;
+                }
+                d.setWledConfig(st.wled1_mode, st.wled1_count, st.wled1_bright,
+                                st.wled2_mode, st.wled2_count, st.wled2_bright, st.wled2_zigzag);
+                d.saveSettings();
+                st = d.getSettings();
+                ws2812_cfg_t wcfg = {
+                    .wled1_mode = st.wled1_mode, .wled1_count = st.wled1_count, .wled1_bright = st.wled1_bright,
+                    .wled2_mode = st.wled2_mode, .wled2_count = st.wled2_count, .wled2_bright = st.wled2_bright,
+                    .wled2_zigzag = st.wled2_zigzag,
+                };
+                ws2812_set_config(&wcfg);
+            }
+        }
+        static const char *W1N[] = { "OFF", "STATIC", "RAINBOW", "GARLAND", "BREATHE" };
+        static const char *W2N[] = { "OFF", "MATRIX_8x8", "SIMPLE_TAIL" };
+        snprintf(out, sizeof(out),
+            "WLED1 (GPIO11): mode=%u(%s) leds=%u bright=%u%%\r\n"
+            "WLED2 (GPIO12): mode=%u(%s) leds=%u bright=%u%% zigzag=%u\r\n"
+            "Usage: wled <1|2> <mode> [count] [bright%%]\r\n"
+            "  WLED1 modes: 0=off 1=static 2=rainbow 3=garland 4=breathe\r\n"
+            "  WLED2 modes: 0=off 1=matrix_8x8(heart/brake/turn) 2=simple_tail\r\n",
+            (unsigned)st.wled1_mode, W1N[st.wled1_mode <= 4 ? st.wled1_mode : 0],
+            (unsigned)st.wled1_count, (unsigned)st.wled1_bright,
+            (unsigned)st.wled2_mode, W2N[st.wled2_mode <= 2 ? st.wled2_mode : 0],
+            (unsigned)st.wled2_count, (unsigned)st.wled2_bright, (unsigned)st.wled2_zigzag);
+        telnet_send_str(fd, out);
     } else if (strcmp(cmd, "reboot") == 0) {
         telnet_send_str(fd, "Saving & rebooting...\r\n");
         EbikeData::instance().saveSettings();

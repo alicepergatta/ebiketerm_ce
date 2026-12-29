@@ -144,6 +144,15 @@ struct EbikeSettings {
     uint8_t pas_duty_fwd_x2 = 105; // поріг FWD у піввідсотках (105 => 52.5% Duty_H)
     uint8_t pas_duty_rev_x2 = 95;  // поріг REV у піввідсотках (95 => 47.5% Duty_H)
     uint8_t pas_dir_confirm = 2;   // поспіль FWD-імпульсів для підтвердження FWD (1..5)
+
+    // --- WLED1 (рама / гірлянда, GPIO11) та WLED2 (задня матриця 8x8 / стоп, GPIO12) ---
+    uint8_t wled1_mode   = 2;   // 0=OFF, 1=Static, 2=Rainbow, 3=Garland, 4=Breathe
+    uint8_t wled1_count  = 1;   // 1..120
+    uint8_t wled1_bright = 30;  // 5..100%
+    uint8_t wled2_mode   = 1;   // 0=OFF, 1=Matrix 8x8 (Heart/Brake/Turn), 2=Simple Tail/Stop
+    uint8_t wled2_count  = 8;   // 1..64 (для Simple Tail/Stop)
+    uint8_t wled2_bright = 20;  // 5..100%
+    uint8_t wled2_zigzag = 1;   // 1=змійка (zigzag), 0=рядкова (progressive)
 };
 
 struct EbikeLive {
@@ -320,6 +329,8 @@ public:
 
     void setWs2812Color(uint8_t r, uint8_t g, uint8_t b);
     void getWs2812Color(uint8_t &r, uint8_t &g, uint8_t &b);
+    void setWledConfig(uint8_t w1_mode, uint8_t w1_cnt, uint8_t w1_br,
+                       uint8_t w2_mode, uint8_t w2_cnt, uint8_t w2_br, uint8_t w2_zz);
 
     // Калібрування АЦП низу
     void setLowerCalibParam(uint8_t key, uint32_t val);

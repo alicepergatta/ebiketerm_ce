@@ -56,9 +56,18 @@ extern "C" void app_main(void)
     rtc_init(); //RTC init
     ws2812_init(); // WS2812 addressable strips init
     {
-        uint8_t r = 0, g = 120, b = 255;
-        EbikeData::instance().getWs2812Color(r, g, b);
-        ws2812_set_color(r, g, b);
+        EbikeSettings st = EbikeData::instance().getSettings();
+        ws2812_set_color(st.ws2812_r, st.ws2812_g, st.ws2812_b);
+        ws2812_cfg_t wcfg = {
+            .wled1_mode   = st.wled1_mode,
+            .wled1_count  = st.wled1_count,
+            .wled1_bright = st.wled1_bright,
+            .wled2_mode   = st.wled2_mode,
+            .wled2_count  = st.wled2_count,
+            .wled2_bright = st.wled2_bright,
+            .wled2_zigzag = st.wled2_zigzag,
+        };
+        ws2812_set_config(&wcfg);
     }
     bme280_start(); // BMP/BME280 init and background task
     bmi160_start(); // BMI160 6-axis IMU init and background task

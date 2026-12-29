@@ -1076,6 +1076,32 @@ void EbikeData::getWs2812Color(uint8_t &r, uint8_t &g, uint8_t &b) {
     }
 }
 
+void EbikeData::setWledConfig(uint8_t w1_mode, uint8_t w1_cnt, uint8_t w1_br,
+                              uint8_t w2_mode, uint8_t w2_cnt, uint8_t w2_br, uint8_t w2_zz) {
+    if (w1_mode > 4) w1_mode = 2;
+    if (w1_cnt < 1) w1_cnt = 1;
+    if (w1_cnt > 120) w1_cnt = 120;
+    if (w1_br < 5) w1_br = 5;
+    if (w1_br > 100) w1_br = 100;
+    if (w2_mode > 2) w2_mode = 1;
+    if (w2_cnt < 1) w2_cnt = 1;
+    if (w2_cnt > 64) w2_cnt = 64;
+    if (w2_br < 5) w2_br = 5;
+    if (w2_br > 100) w2_br = 100;
+    w2_zz = w2_zz ? 1 : 0;
+
+    if (xSemaphoreTakeRecursive(m_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+        m_settings.wled1_mode   = w1_mode;
+        m_settings.wled1_count  = w1_cnt;
+        m_settings.wled1_bright = w1_br;
+        m_settings.wled2_mode   = w2_mode;
+        m_settings.wled2_count  = w2_cnt;
+        m_settings.wled2_bright = w2_br;
+        m_settings.wled2_zigzag = w2_zz;
+        xSemaphoreGiveRecursive(m_mutex);
+    }
+}
+
 void EbikeData::setLowerCalibParam(uint8_t key, uint32_t val) {
     if (xSemaphoreTakeRecursive(m_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
         switch (key) {
