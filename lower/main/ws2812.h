@@ -35,6 +35,7 @@ typedef struct {
     uint8_t wled2_count;   // 1..WS2812_MAX_LEDS (для WLED2_SIMPLE_TAIL)
     uint8_t wled2_bright;  // 5..100%
     uint8_t wled2_zigzag;  // 1 = змійка (serpentine), 0 = рядкова (progressive)
+    uint8_t wled_swap;     // 0 = WLED1->GPIO11, WLED2->GPIO12; 1 = поміняти піни місцями
 } ws2812_cfg_t;
 
 esp_err_t ws2812_init(void);

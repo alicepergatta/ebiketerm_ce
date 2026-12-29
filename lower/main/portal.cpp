@@ -412,12 +412,16 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<label><span>WLED2 яскравість, %%</span><input name='w2_b' type='number' min='5' max='100' value='%u'></label>"
         "<label><span>Матриця 8x8 розводка</span><select name='w2_z'>"
         "<option value='1'%s>Змійка (Zigzag)</option>"
-        "<option value='0'%s>Рядкова (Progressive)</option></select></label>",
+        "<option value='0'%s>Рядкова (Progressive)</option></select></label>"
+        "<label><span>Поміняти піни WLED1/WLED2</span><select name='w_sw'>"
+        "<option value='0'%s>Стандарт (WLED1=GPIO11, WLED2=GPIO12)</option>"
+        "<option value='1'%s>Навпаки (WLED1=GPIO12, WLED2=GPIO11)</option></select></label>",
         st.wled2_mode == 0 ? " selected" : "",
         st.wled2_mode == 1 ? " selected" : "",
         st.wled2_mode == 2 ? " selected" : "",
         (unsigned)st.wled2_count, (unsigned)st.wled2_bright,
-        st.wled2_zigzag ? " selected" : "", !st.wled2_zigzag ? " selected" : "");
+        st.wled2_zigzag ? " selected" : "", !st.wled2_zigzag ? " selected" : "",
+        !st.wled_swap ? " selected" : "", st.wled_swap ? " selected" : "");
     httpd_resp_sendstr_chunk(req, b);
 
     snprintf(b, sizeof(b),
@@ -562,7 +566,8 @@ static esp_err_t save_post(httpd_req_t *req)
     uint8_t w2_n = (uint8_t)form_int(body, "w2_n", st.wled2_count);
     uint8_t w2_b = (uint8_t)form_int(body, "w2_b", st.wled2_bright);
     uint8_t w2_z = (uint8_t)form_int(body, "w2_z", st.wled2_zigzag);
-    d.setWledConfig(w1_m, w1_n, w1_b, w2_m, w2_n, w2_b, w2_z);
+    uint8_t w_sw = (uint8_t)form_int(body, "w_sw", st.wled_swap);
+    d.setWledConfig(w1_m, w1_n, w1_b, w2_m, w2_n, w2_b, w2_z, w_sw);
     {
         EbikeSettings nst = d.getSettings();
         ws2812_cfg_t wcfg = {
@@ -573,6 +578,7 @@ static esp_err_t save_post(httpd_req_t *req)
             .wled2_count  = nst.wled2_count,
             .wled2_bright = nst.wled2_bright,
             .wled2_zigzag = nst.wled2_zigzag,
+            .wled_swap    = nst.wled_swap,
         };
         ws2812_set_config(&wcfg);
     }
@@ -2497,7 +2503,19 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
     } else if (strcmp(cmd, "wled") == 0 || strncmp(cmd, "wled ", 5) == 0) {
         EbikeData &d = EbikeData::instance();
         EbikeSettings st = d.getSettings();
-        if (strncmp(cmd, "wled ", 5) == 0) {
+        if (strncmp(cmd, "wled swap ", 10) == 0) {
+            st.wled_swap = (atoi(cmd + 10) != 0) ? 1 : 0;
+            d.setWledConfig(st.wled1_mode, st.wled1_count, st.wled1_bright,
+                            st.wled2_mode, st.wled2_count, st.wled2_bright, st.wled2_zigzag, st.wled_swap);
+            d.saveSettings();
+            st = d.getSettings();
+            ws2812_cfg_t wcfg = {
+                .wled1_mode = st.wled1_mode, .wled1_count = st.wled1_count, .wled1_bright = st.wled1_bright,
+                .wled2_mode = st.wled2_mode, .wled2_count = st.wled2_count, .wled2_bright = st.wled2_bright,
+                .wled2_zigzag = st.wled2_zigzag, .wled_swap = st.wled_swap,
+            };
+            ws2812_set_config(&wcfg);
+        } else if (strncmp(cmd, "wled ", 5) == 0) {
             int ch = 0, m = -1, cnt = -1, br = -1;
             int got = sscanf(cmd + 5, "%d %d %d %d", &ch, &m, &cnt, &br);
             if (got >= 2 && (ch == 1 || ch == 2)) {
@@ -2511,13 +2529,13 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
                     if (br >= 5)  st.wled2_bright = (uint8_t)br;
                 }
                 d.setWledConfig(st.wled1_mode, st.wled1_count, st.wled1_bright,
-                                st.wled2_mode, st.wled2_count, st.wled2_bright, st.wled2_zigzag);
+                                st.wled2_mode, st.wled2_count, st.wled2_bright, st.wled2_zigzag, st.wled_swap);
                 d.saveSettings();
                 st = d.getSettings();
                 ws2812_cfg_t wcfg = {
                     .wled1_mode = st.wled1_mode, .wled1_count = st.wled1_count, .wled1_bright = st.wled1_bright,
                     .wled2_mode = st.wled2_mode, .wled2_count = st.wled2_count, .wled2_bright = st.wled2_bright,
-                    .wled2_zigzag = st.wled2_zigzag,
+                    .wled2_zigzag = st.wled2_zigzag, .wled_swap = st.wled_swap,
                 };
                 ws2812_set_config(&wcfg);
             }
@@ -2525,15 +2543,17 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
         static const char *W1N[] = { "OFF", "STATIC", "RAINBOW", "GARLAND", "BREATHE" };
         static const char *W2N[] = { "OFF", "MATRIX_8x8", "SIMPLE_TAIL" };
         snprintf(out, sizeof(out),
-            "WLED1 (GPIO11): mode=%u(%s) leds=%u bright=%u%%\r\n"
-            "WLED2 (GPIO12): mode=%u(%s) leds=%u bright=%u%% zigzag=%u\r\n"
-            "Usage: wled <1|2> <mode> [count] [bright%%]\r\n"
+            "WLED1 (GPIO%d): mode=%u(%s) leds=%u bright=%u%%\r\n"
+            "WLED2 (GPIO%d): mode=%u(%s) leds=%u bright=%u%% zigzag=%u | swap=%u\r\n"
+            "Usage: wled <1|2> <mode> [count] [bright%%] | wled swap <0|1>\r\n"
             "  WLED1 modes: 0=off 1=static 2=rainbow 3=garland 4=breathe\r\n"
             "  WLED2 modes: 0=off 1=matrix_8x8(heart/brake/turn) 2=simple_tail\r\n",
+            st.wled_swap ? (int)PIN_WLED2 : (int)PIN_WLED1,
             (unsigned)st.wled1_mode, W1N[st.wled1_mode <= 4 ? st.wled1_mode : 0],
             (unsigned)st.wled1_count, (unsigned)st.wled1_bright,
+            st.wled_swap ? (int)PIN_WLED1 : (int)PIN_WLED2,
             (unsigned)st.wled2_mode, W2N[st.wled2_mode <= 2 ? st.wled2_mode : 0],
-            (unsigned)st.wled2_count, (unsigned)st.wled2_bright, (unsigned)st.wled2_zigzag);
+            (unsigned)st.wled2_count, (unsigned)st.wled2_bright, (unsigned)st.wled2_zigzag, (unsigned)st.wled_swap);
         telnet_send_str(fd, out);
     } else if (strcmp(cmd, "reboot") == 0) {
         telnet_send_str(fd, "Saving & rebooting...\r\n");

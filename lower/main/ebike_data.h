@@ -153,6 +153,7 @@ struct EbikeSettings {
     uint8_t wled2_count  = 8;   // 1..64 (для Simple Tail/Stop)
     uint8_t wled2_bright = 20;  // 5..100%
     uint8_t wled2_zigzag = 1;   // 1=змійка (zigzag), 0=рядкова (progressive)
+    uint8_t wled_swap    = 0;   // 0=WLED1->GPIO11, WLED2->GPIO12; 1=поміняти місцями
 };
 
 struct EbikeLive {
@@ -330,7 +331,7 @@ public:
     void setWs2812Color(uint8_t r, uint8_t g, uint8_t b);
     void getWs2812Color(uint8_t &r, uint8_t &g, uint8_t &b);
     void setWledConfig(uint8_t w1_mode, uint8_t w1_cnt, uint8_t w1_br,
-                       uint8_t w2_mode, uint8_t w2_cnt, uint8_t w2_br, uint8_t w2_zz);
+                       uint8_t w2_mode, uint8_t w2_cnt, uint8_t w2_br, uint8_t w2_zz, uint8_t swap = 0);
 
     // Калібрування АЦП низу
     void setLowerCalibParam(uint8_t key, uint32_t val);

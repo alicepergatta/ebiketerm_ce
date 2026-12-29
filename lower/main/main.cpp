@@ -66,6 +66,7 @@ extern "C" void app_main(void)
             .wled2_count  = st.wled2_count,
             .wled2_bright = st.wled2_bright,
             .wled2_zigzag = st.wled2_zigzag,
+            .wled_swap    = st.wled_swap,
         };
         ws2812_set_config(&wcfg);
     }
