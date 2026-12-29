@@ -7,6 +7,7 @@
 #include "esp_crc.h"
 #include "rtc_ds3231.h"   // RtcTime (для часового поясу)
 #include "bme280.h"
+#include "speed_sensor.h"
 //#include "screensaver.h"
 
 static const char *TAG = "EbikeData"; //для логів
@@ -422,12 +423,15 @@ void EbikeData::updateFromVesc(float voltage, float current, float erpm, int32_t
         // ІНКРЕМЕНТАЛЬНА ОДОМЕТРІЯ (стійка до ребуту VESC)
         // =====================================================================
         
+        const uint32_t cur_wheel_pulses = SpeedSensor::instance().getPulseCount();
         if (m_first_vesc_read) {
             // Перший пакет після старту ESP32 - просто запам'ятовуємо
             m_prev_tacho = tacho;
+            m_prev_wheel_pulses = cur_wheel_pulses;
             m_prev_wh = watt_hours;
             m_first_vesc_read = false;
-            ESP_LOGI("ODO", "First read: tacho=%ld, wh=%.2f", (long)tacho, watt_hours);
+            ESP_LOGI("ODO", "First read: tacho=%ld, wheel_pulses=%lu, wh=%.2f",
+                     (long)tacho, (unsigned long)cur_wheel_pulses, watt_hours);
         } else {
             // --- ДЕТЕКЦІЯ РЕБУТУ VESC ---
             // Якщо tacho різко зменшився (і це НЕ рух назад / MODE_R) або watt_hours < prev — це ребут VESC
@@ -448,22 +452,43 @@ void EbikeData::updateFromVesc(float voltage, float current, float erpm, int32_t
                          m_prev_wh, watt_hours);
             }
             
-            if (vesc_rebooted) {
-                // Просто оновлюємо prev без додавання дельти
-                m_prev_tacho = tacho;
-                m_prev_wh = watt_hours;
-            } else {
-                // --- НОРМАЛЬНИЙ ПІДРАХУНОК ДЕЛЬТИ ---
-                
-                // Дельта тахометра -> кілометри
-                int32_t delta_tacho = tacho - m_prev_tacho;
-                if (abs(delta_tacho) < 100000 && delta_tacho > 0) {
-                    double delta_revs = (double)delta_tacho / pole_pairs / gr;  // оберти КОЛЕСА
-                    double delta_km = (delta_revs * wheel_circ_m) / 1000.0;
-                    
+            // Завжди рахуємо дельту імпульсів датчика колеса (незалежно від ребуту VESC)
+            uint32_t delta_pulses = cur_wheel_pulses - m_prev_wheel_pulses;
+            m_prev_wheel_pulses = cur_wheel_pulses;
+
+            // Режим одометрії слідує за speedometer_mode:
+            //   2 (Датчик) -> ТІЛЬКИ імпульси колеса (полюси мотора й редукція не впливають!)
+            //   3 (Гібрид) -> імпульси колеса, якщо датчик справний; інакше VESC tacho
+            //   1 (VESC)   -> VESC tacho (/ (6 * pole_pairs) / gear_ratio)
+            const bool use_wheel_odo = (m_settings.speedometer_mode == 2) ||
+                                       (m_settings.speedometer_mode == 3 && !m_live.speed_fault);
+
+            if (use_wheel_odo) {
+                if (delta_pulses > 0 && delta_pulses < 500) {
+                    double delta_km = ((double)delta_pulses * wheel_circ_m) / 1000.0;
                     m_stats.total_odo_km += delta_km;
                     m_stats.trip_km += delta_km;
                     m_stats_dirty = true;
+                }
+            }
+
+            if (vesc_rebooted) {
+                // Просто оновлюємо prev без додавання дельти від VESC
+                m_prev_tacho = tacho;
+                m_prev_wh = watt_hours;
+            } else {
+                // --- НОРМАЛЬНИЙ ПІДРАХУНОК ДЕЛЬТИ ВІД VESC ---
+                if (!use_wheel_odo) {
+                    // VESC tachometer = 6 кроків комутації на 1 електричний оберт (= 6 * pole_pairs = 3 * motor_poles на оберт мотора)
+                    int32_t delta_tacho = tacho - m_prev_tacho;
+                    if (abs(delta_tacho) < 100000 && delta_tacho > 0) {
+                        double delta_revs = (double)delta_tacho / (pole_pairs * 6.0) / gr;  // оберти КОЛЕСА
+                        double delta_km = (delta_revs * wheel_circ_m) / 1000.0;
+                        
+                        m_stats.total_odo_km += delta_km;
+                        m_stats.trip_km += delta_km;
+                        m_stats_dirty = true;
+                    }
                 }
                 
                 // Дельта Wh -> споживання
@@ -525,7 +550,7 @@ void EbikeData::setSpeedFromSensor(float speed_kmh) {
 // Ставить speed_fault, якщо VESC бачить оберти, а обране джерело — 0.
 // ВАЖЛИВО: викликається лише коли m_mutex ВЖЕ взято.
 void EbikeData::updateDisplaySpeed() {
-    const float FAULT_SPEED_KMH = 3.0f;       // VESC явно «їде»
+    const float FAULT_SPEED_KMH = 6.0f;       // VESC явно «їде» (>6 км/год, щоб 1 магніт на плавному старті не давав хибний fault)
     int64_t now = esp_timer_get_time();
 
     float sensor = m_sensor_speed_kmh;
@@ -544,7 +569,7 @@ void EbikeData::updateDisplaySpeed() {
     bool stopped_by_src = (shown < 0.5f);
     if (src != 1 && moving_by_vesc && stopped_by_src) {
         if (m_fault_since_us == 0) m_fault_since_us = now;
-        if (now - m_fault_since_us > 1000000) {            // тримається > 1 с
+        if (now - m_fault_since_us > 2500000) {            // тримається > 2.5 с (запас під 1 магніт на колесі)
             if (!m_live.speed_fault)
                 ESP_LOGW(TAG, "Спідометр: VESC бачить ~%.0f км/год, а датчик 0 — несправний датчик або не той напрямок руху", vesc);
             m_live.speed_fault = true;

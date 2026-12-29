@@ -214,8 +214,9 @@ private:
     bool m_limits_update_needed = false; 
 
     // --- ЗМІННІ ДЛЯ ІНКРЕМЕНТАЛЬНОГО ПІДРАХУНКУ ---
-    int32_t m_prev_tacho = 0;
-    float m_prev_wh = 0.0f;           // Попереднє значення Wh для дельти
+    int32_t  m_prev_tacho = 0;
+    uint32_t m_prev_wheel_pulses = 0; // Попередній лічильник імпульсів датчика колеса (GPIO14)
+    float    m_prev_wh = 0.0f;        // Попереднє значення Wh для дельти
     bool m_first_vesc_read = true;    // Перше читання після старту
     int64_t m_last_stats_save_time = 0;
     bool m_stats_dirty = false;       // true лише коли статистика реально змінилась (захист NVS від зносу)
