@@ -404,8 +404,8 @@ static uint8_t ws2812_strip2_prepare(uint32_t step, bool braking, int turn_sig) 
     // Режим WLED2_MATRIX_8X8
     uint8_t eff_br = br;
     if (braking) {
-        // При гальмуванні стоп-сигнал яскравіший за фонове сердечко (в межах стелі 50% + 1.6А бюджету)
-        eff_br = (uint8_t)((br * 2u > WS2812_MAX_BRIGHT_PCT) ? WS2812_MAX_BRIGHT_PCT : (br * 2u));
+        // При гальмуванні — максимальний чистий червоний стоп-сигнал (50% стеля, ~640 мА на 64 червоних діоди)
+        eff_br = WS2812_MAX_BRIGHT_PCT;
         if (turn_sig == 1) {
             ws2812_matrix_clear();
             for (int y = 0; y < WS2812_MATRIX_HEIGHT; y++) {
@@ -428,10 +428,15 @@ static uint8_t ws2812_strip2_prepare(uint32_t step, bool braking, int turn_sig) 
         ws2812_matrix_clear();
         ws2812_matrix_draw_turn(turn_sig, (int)(step / 2));
     } else {
-        // Плавне "дихання" сердечка (косинусна хвиля ~3.2 с: м'яке наростання і спадання 30%..100%)
-        float w = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 64) / 64.0f);
-        uint8_t lv = (uint8_t)(75.0f + w * 180.0f); // 75..255
-        ws2812_matrix_draw_heart(lv, 0, (uint8_t)(lv / 16));
+        // Біло-рожеве сердечко: дві плавні косинусні хвилі (яскравість ~3.6 с + переливання кольору ~5.6 с)
+        float wb = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 72)  / 72.0f);
+        float wc = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 112) / 112.0f);
+        float br_k = 0.35f + 0.65f * wb; // 35%..100% плавне дихання
+        // Колір плавно тече між перлинно-білим (255, 185, 205) та насиченим рожевим (255, 20, 110)
+        uint8_t r = (uint8_t)(255.0f * br_k);
+        uint8_t g = (uint8_t)((185.0f * (1.0f - wc) + 20.0f  * wc) * br_k);
+        uint8_t b = (uint8_t)((205.0f * (1.0f - wc) + 110.0f * wc) * br_k);
+        ws2812_matrix_draw_heart(r, g, b);
     }
 
     for (int i = 0; i < WS2812_MAX_LEDS; i++) {
