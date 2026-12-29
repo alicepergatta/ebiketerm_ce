@@ -1082,12 +1082,12 @@ void EbikeData::setWledConfig(uint8_t w1_mode, uint8_t w1_cnt, uint8_t w1_br,
     if (w1_cnt < 1) w1_cnt = 1;
     if (w1_cnt > 120) w1_cnt = 120;
     if (w1_br < 5) w1_br = 5;
-    if (w1_br > 100) w1_br = 100;
+    if (w1_br > 50) w1_br = 50;
     if (w2_mode > 2) w2_mode = 1;
     if (w2_cnt < 1) w2_cnt = 1;
     if (w2_cnt > 64) w2_cnt = 64;
     if (w2_br < 5) w2_br = 5;
-    if (w2_br > 100) w2_br = 100;
+    if (w2_br > 50) w2_br = 50;
     w2_zz = w2_zz ? 1 : 0;
     swap  = swap  ? 1 : 0;
 

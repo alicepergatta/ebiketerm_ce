@@ -389,7 +389,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<option value='3'%s>Новорічна гірлянда</option>"
         "<option value='4'%s>Дихання (Breathe)</option></select></label>"
         "<label><span>WLED1 діодів (1..120)</span><input name='w1_n' type='number' min='1' max='120' value='%u'></label>"
-        "<label><span>WLED1 яскравість, %%</span><input name='w1_b' type='number' min='5' max='100' value='%u'></label>"
+        "<label><span>WLED1 яскравість, %% (макс 50%%)</span><input name='w1_b' type='number' min='5' max='50' value='%u'></label>"
         "<label><span>WLED1 Static RGB</span><div style='display:flex;gap:6px'>"
         "<input name='rgb_r' type='number' min='0' max='255' value='%u' placeholder='R' style='width:33%%'>"
         "<input name='rgb_g' type='number' min='0' max='255' value='%u' placeholder='G' style='width:33%%'>"
@@ -409,7 +409,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *banner, bool warn = fal
         "<option value='1'%s>Матриця 8x8 (Серце/Стоп/Пов.)</option>"
         "<option value='2'%s>Простий задній стоп</option></select></label>"
         "<label><span>WLED2 діодів (для простого стопу, 1..64)</span><input name='w2_n' type='number' min='1' max='64' value='%u'></label>"
-        "<label><span>WLED2 яскравість, %%</span><input name='w2_b' type='number' min='5' max='100' value='%u'></label>"
+        "<label><span>WLED2 яскравість, %% (макс 50%%)</span><input name='w2_b' type='number' min='5' max='50' value='%u'></label>"
         "<label><span>Матриця 8x8 розводка</span><select name='w2_z'>"
         "<option value='1'%s>Змійка (Zigzag)</option>"
         "<option value='0'%s>Рядкова (Progressive)</option></select></label>"
@@ -2545,6 +2545,7 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
         snprintf(out, sizeof(out),
             "WLED1 (GPIO%d): mode=%u(%s) leds=%u bright=%u%%\r\n"
             "WLED2 (GPIO%d): mode=%u(%s) leds=%u bright=%u%% zigzag=%u | swap=%u\r\n"
+            "Power budget: est ~%u mA / %u mA cap (max bright 50%%)\r\n"
             "Usage: wled <1|2> <mode> [count] [bright%%] | wled swap <0|1>\r\n"
             "  WLED1 modes: 0=off 1=static 2=rainbow 3=garland 4=breathe\r\n"
             "  WLED2 modes: 0=off 1=matrix_8x8(heart/brake/turn) 2=simple_tail\r\n",
@@ -2553,7 +2554,8 @@ static void __attribute__((noinline)) telnet_handle_cmd(int fd, const char *cmd)
             (unsigned)st.wled1_count, (unsigned)st.wled1_bright,
             st.wled_swap ? (int)PIN_WLED1 : (int)PIN_WLED2,
             (unsigned)st.wled2_mode, W2N[st.wled2_mode <= 2 ? st.wled2_mode : 0],
-            (unsigned)st.wled2_count, (unsigned)st.wled2_bright, (unsigned)st.wled2_zigzag, (unsigned)st.wled_swap);
+            (unsigned)st.wled2_count, (unsigned)st.wled2_bright, (unsigned)st.wled2_zigzag, (unsigned)st.wled_swap,
+            (unsigned)ws2812_get_est_ma(), (unsigned)WS2812_POWER_BUDGET_MA);
         telnet_send_str(fd, out);
     } else if (strcmp(cmd, "reboot") == 0) {
         telnet_send_str(fd, "Saving & rebooting...\r\n");

@@ -12,6 +12,8 @@ extern "C" {
 #define WS2812_MATRIX_WIDTH    8
 #define WS2812_MATRIX_HEIGHT   8
 #define WS2812_MAX_LEDS        64   // WLED2 (GPIO12): матриця 8x8 або простий задній стоп (до 64 діодів)
+#define WS2812_MAX_BRIGHT_PCT  50   // стеля яскравості для безпеки 2А понижайки
+#define WS2812_POWER_BUDGET_MA 1600 // динамічний ліміт струму на ОБИДВІ лінії (2А БЖ із запасом 400 мА)
 
 typedef enum {
     WLED1_OFF     = 0,
@@ -42,6 +44,7 @@ esp_err_t ws2812_init(void);
 esp_err_t ws2812_set_color(uint8_t r, uint8_t g, uint8_t b);
 void      ws2812_set_config(const ws2812_cfg_t *cfg);
 void      ws2812_get_config(ws2812_cfg_t *out);
+uint16_t  ws2812_get_est_ma(void);  // оцінка сумарного струму WLED1+WLED2 (мА)
 esp_err_t ws2812_set_strip1(uint32_t index, uint8_t r, uint8_t g, uint8_t b);
 esp_err_t ws2812_set_strip2(uint32_t index, uint8_t r, uint8_t g, uint8_t b);
 esp_err_t ws2812_set_board_rgb(uint8_t r, uint8_t g, uint8_t b);

@@ -3,6 +3,7 @@
 #include "led_strip.h"
 #include "esp_log.h"
 #include <string.h>
+#include <math.h>
 
 static const char *TAG = "WS2812";
 static led_strip_handle_t s_strip1 = NULL;
@@ -16,7 +17,7 @@ static uint8_t s_user_b = 255;
 static ws2812_cfg_t s_cfg = {
     .wled1_mode   = WLED1_RAINBOW,
     .wled1_count  = 1,
-    .wled1_bright = 30,
+    .wled1_bright = 25,
     .wled2_mode   = WLED2_MATRIX_8X8,
     .wled2_count  = 8,
     .wled2_bright = 20,
@@ -28,9 +29,11 @@ static inline led_strip_handle_t strip_for_wled1(void) { return s_cfg.wled_swap 
 static inline led_strip_handle_t strip_for_wled2(void) { return s_cfg.wled_swap ? s_strip1 : s_strip2; }
 
 typedef struct { uint8_t r, g, b; } ws2812_pixel_t;
+static ws2812_pixel_t s_strip1_fb[WS2812_STRIP1_MAX_LEDS] = {};
 static ws2812_pixel_t s_matrix_fb[WS2812_MAX_LEDS] = {};
-static uint8_t s_strip1_prev_count = 0;
-static uint8_t s_strip2_prev_count = 0;
+static uint8_t  s_strip1_prev_count = 0;
+static uint8_t  s_strip2_prev_count = 0;
+static uint16_t s_last_est_ma       = 0;
 
 static inline uint8_t scale_pct(uint8_t val, uint8_t pct) {
     return (uint8_t)(((uint16_t)val * (uint16_t)pct) / 100u);
@@ -61,13 +64,13 @@ void ws2812_set_config(const ws2812_cfg_t *cfg) {
     if (c.wled1_count < 1) c.wled1_count = 1;
     if (c.wled1_count > WS2812_STRIP1_MAX_LEDS) c.wled1_count = WS2812_STRIP1_MAX_LEDS;
     if (c.wled1_bright < 5) c.wled1_bright = 5;
-    if (c.wled1_bright > 100) c.wled1_bright = 100;
+    if (c.wled1_bright > WS2812_MAX_BRIGHT_PCT) c.wled1_bright = WS2812_MAX_BRIGHT_PCT;
 
     if (c.wled2_mode > WLED2_SIMPLE_TAIL) c.wled2_mode = WLED2_MATRIX_8X8;
     if (c.wled2_count < 1) c.wled2_count = 1;
     if (c.wled2_count > WS2812_MAX_LEDS) c.wled2_count = WS2812_MAX_LEDS;
     if (c.wled2_bright < 5) c.wled2_bright = 5;
-    if (c.wled2_bright > 100) c.wled2_bright = 100;
+    if (c.wled2_bright > WS2812_MAX_BRIGHT_PCT) c.wled2_bright = WS2812_MAX_BRIGHT_PCT;
     c.wled2_zigzag = c.wled2_zigzag ? 1 : 0;
     c.wled_swap    = c.wled_swap ? 1 : 0;
 
@@ -82,6 +85,10 @@ void ws2812_set_config(const ws2812_cfg_t *cfg) {
 
 void ws2812_get_config(ws2812_cfg_t *out) {
     if (out) *out = s_cfg;
+}
+
+uint16_t ws2812_get_est_ma(void) {
+    return s_last_est_ma;
 }
 
 esp_err_t ws2812_init(void) {
@@ -121,9 +128,9 @@ esp_err_t ws2812_init(void) {
 
     esp_err_t err2 = led_strip_new_rmt_device(&cfg2, &rmt_cfg2, &s_strip2);
     if (err2 != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to init WLED2 (GPIO %d, %d LEDs): %s", (int)PIN_WLED2, WS2812_MAX_LEDS, esp_err_to_name(err2));
+        ESP_LOGE(TAG, "Failed to init WLED2 (GPIO %d): %s", (int)PIN_WLED2, esp_err_to_name(err2));
     } else {
-        ESP_LOGI(TAG, "WLED2 initialized on GPIO %d (max %d LEDs)", (int)PIN_WLED2, WS2812_MAX_LEDS);
+        ESP_LOGI(TAG, "WLED2 initialized on GPIO %d (max %d LEDs)", (int)PIN_WLED2, WS2812_STRIP1_MAX_LEDS);
         led_strip_clear(s_strip2);
     }
 
@@ -179,7 +186,7 @@ esp_err_t ws2812_set_strip1(uint32_t index, uint8_t r, uint8_t g, uint8_t b) {
 }
 
 esp_err_t ws2812_set_strip2(uint32_t index, uint8_t r, uint8_t g, uint8_t b) {
-    if (!s_strip2 || index >= WS2812_MAX_LEDS) return ESP_ERR_INVALID_ARG;
+    if (!s_strip2 || index >= WS2812_STRIP1_MAX_LEDS) return ESP_ERR_INVALID_ARG;
     esp_err_t err = led_strip_set_pixel(s_strip2, index, r, g, b);
     if (err == ESP_OK) err = led_strip_refresh(s_strip2);
     return err;
@@ -197,50 +204,31 @@ esp_err_t ws2812_clear_all(void) {
     return ESP_OK;
 }
 
-// ── WLED1: підсвітка рами / новорічна гірлянда (20 Гц) ───────────────────────
-static void ws2812_strip1_tick(uint32_t step) {
-    led_strip_handle_t st = strip_for_wled1();
-    if (!st) return;
-
+// ── WLED1: рендер у буфер s_strip1_fb (20 Гц) ───────────────────────────────
+static uint8_t ws2812_strip1_prepare(uint32_t step) {
     const uint8_t mode   = s_cfg.wled1_mode;
     const uint8_t cnt    = s_cfg.wled1_count;
     const uint8_t bright = s_cfg.wled1_bright;
 
     if (mode == WLED1_OFF) {
-        if (s_strip1_prev_count > 0) {
-            led_strip_clear(st);
-            s_strip1_prev_count = 0;
-        }
-        return;
+        return 0;
     }
-
-    // Якщо зменшили кількість діодів — гасимо "хвіст"
-    if (cnt < s_strip1_prev_count) {
-        for (int i = cnt; i < s_strip1_prev_count; i++) {
-            led_strip_set_pixel(st, i, 0, 0, 0);
-        }
-    }
-    s_strip1_prev_count = cnt;
 
     if (mode == WLED1_STATIC) {
         uint8_t r = scale_pct(s_user_r, bright);
         uint8_t g = scale_pct(s_user_g, bright);
         uint8_t b = scale_pct(s_user_b, bright);
-        for (int i = 0; i < cnt; i++) {
-            led_strip_set_pixel(st, i, r, g, b);
-        }
+        for (int i = 0; i < cnt; i++) s_strip1_fb[i] = { r, g, b };
     } else if (mode == WLED1_RAINBOW) {
-        // Плавне переливання по колу HSV (~6.4 с повний цикл на 1 діоді, хвиля на довгій стрічці)
         uint8_t base_h = (uint8_t)((step * 2) & 0xFF);
         uint8_t v = scale_pct(255, bright);
         uint8_t spread = (cnt > 1) ? (uint8_t)(256 / (cnt < 32 ? cnt : 32)) : 0;
         for (int i = 0; i < cnt; i++) {
             uint8_t r, g, b;
             hsv_to_rgb((uint8_t)(base_h + i * spread), 255, v, &r, &g, &b);
-            led_strip_set_pixel(st, i, r, g, b);
+            s_strip1_fb[i] = { r, g, b };
         }
     } else if (mode == WLED1_GARLAND) {
-        // Новорічна гірлянда: теплі святкові кольори з м'яким перемигуванням
         static const uint8_t pal[5][3] = {
             { 255,  30,   0 },  // червоний
             {  20, 255,  40 },  // ялинковий зелений
@@ -248,33 +236,29 @@ static void ws2812_strip1_tick(uint32_t step) {
             {  20, 120, 255 },  // зимовий синій
             { 220,  20, 200 },  // святковий фіолетовий
         };
-        uint32_t phase = step / 12; // зміна акценту кожні ~0.6 с
-        uint32_t sub   = step % 12;
-        uint8_t pulse  = (sub < 6) ? (uint8_t)(45 + sub * 10) : (uint8_t)(105 - (sub - 6) * 10);
+        uint32_t phase = step / 14;
+        float w = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 28) / 28.0f);
+        uint8_t pulse = (uint8_t)(40.0f + w * 60.0f);
         for (int i = 0; i < cnt; i++) {
             int ci = (int)((i + phase) % 5);
             uint8_t lv = ((i + phase) % 2 == 0) ? pulse : (uint8_t)(140 - pulse);
             if (lv > 100) lv = 100;
             uint8_t eff = (uint8_t)(((uint16_t)bright * lv) / 100u);
-            led_strip_set_pixel(st, i,
-                                scale_pct(pal[ci][0], eff),
-                                scale_pct(pal[ci][1], eff),
-                                scale_pct(pal[ci][2], eff));
+            s_strip1_fb[i] = {
+                scale_pct(pal[ci][0], eff),
+                scale_pct(pal[ci][1], eff),
+                scale_pct(pal[ci][2], eff)
+            };
         }
     } else if (mode == WLED1_BREATHE) {
-        // Плавне "дихання" заданим кольором (~3.2 с цикл)
-        uint32_t p = step % 64;
-        uint8_t tri = (p < 32) ? (uint8_t)(15 + p * 85 / 32) : (uint8_t)(100 - (p - 32) * 85 / 32);
-        uint8_t eff = (uint8_t)(((uint16_t)bright * tri) / 100u);
+        float w = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 64) / 64.0f);
+        uint8_t eff = (uint8_t)((float)bright * (0.20f + 0.80f * w));
         uint8_t r = scale_pct(s_user_r, eff);
         uint8_t g = scale_pct(s_user_g, eff);
         uint8_t b = scale_pct(s_user_b, eff);
-        for (int i = 0; i < cnt; i++) {
-            led_strip_set_pixel(st, i, r, g, b);
-        }
+        for (int i = 0; i < cnt; i++) s_strip1_fb[i] = { r, g, b };
     }
-
-    led_strip_refresh(st);
+    return cnt;
 }
 
 // ── Матриця WS2812 (WLED2, 8x8) ──────────────────────────────────────────────
@@ -383,33 +367,21 @@ void ws2812_matrix_render(void) {
     s_strip2_prev_count = WS2812_MAX_LEDS;
 }
 
-static void ws2812_strip2_tick(uint32_t step, bool braking, int turn_sig) {
-    led_strip_handle_t st = strip_for_wled2();
-    if (!st) return;
+// Підготовка буфера s_matrix_fb (вже з урахуванням яскравості wled2_bright)
+static uint8_t ws2812_strip2_prepare(uint32_t step, bool braking, int turn_sig) {
     const uint8_t mode = s_cfg.wled2_mode;
+    const uint8_t br   = s_cfg.wled2_bright;
 
     if (mode == WLED2_OFF) {
-        if (s_strip2_prev_count > 0) {
-            led_strip_clear(st);
-            s_strip2_prev_count = 0;
-        }
-        return;
+        return 0;
     }
 
     if (mode == WLED2_SIMPLE_TAIL) {
-        // Простий задній стоп / габарит (довільна кількість діодів 1..64)
         const uint8_t cnt = s_cfg.wled2_count;
-        const uint8_t br  = s_cfg.wled2_bright;
-        if (cnt < s_strip2_prev_count) {
-            for (int i = cnt; i < s_strip2_prev_count; i++) {
-                led_strip_set_pixel(st, i, 0, 0, 0);
-            }
-        }
-        s_strip2_prev_count = cnt;
-
         bool blink_on = ((step / 6) % 2 == 0);
         uint8_t tail_r  = scale_pct(100, br);
-        uint8_t brake_r = scale_pct(255, br);
+        uint8_t brk_br  = (uint8_t)((br * 2u > WS2812_MAX_BRIGHT_PCT) ? WS2812_MAX_BRIGHT_PCT : (br * 2u));
+        uint8_t brake_r = scale_pct(255, brk_br);
         uint8_t amb_r   = scale_pct(255, br);
         uint8_t amb_g   = scale_pct(120, br);
         int half = cnt / 2;
@@ -424,14 +396,16 @@ static void ws2812_strip2_tick(uint32_t step, bool braking, int turn_sig) {
             } else if (turn_sig == 2 && i >= half && blink_on) {
                 r = amb_r; g = amb_g;
             }
-            led_strip_set_pixel(st, i, r, g, b);
+            s_matrix_fb[i] = { r, g, b };
         }
-        led_strip_refresh(st);
-        return;
+        return cnt;
     }
 
     // Режим WLED2_MATRIX_8X8
+    uint8_t eff_br = br;
     if (braking) {
+        // При гальмуванні стоп-сигнал яскравіший за фонове сердечко (в межах стелі 50% + 1.6А бюджету)
+        eff_br = (uint8_t)((br * 2u > WS2812_MAX_BRIGHT_PCT) ? WS2812_MAX_BRIGHT_PCT : (br * 2u));
         if (turn_sig == 1) {
             ws2812_matrix_clear();
             for (int y = 0; y < WS2812_MATRIX_HEIGHT; y++) {
@@ -454,23 +428,85 @@ static void ws2812_strip2_tick(uint32_t step, bool braking, int turn_sig) {
         ws2812_matrix_clear();
         ws2812_matrix_draw_turn(turn_sig, (int)(step / 2));
     } else {
-        // Габарит (ітерація 1): живе пульсуюче червоне сердечко (подвійний ритм серцебиття ~1.2 с)
-        uint32_t ph = step % 24;
-        uint8_t lv = 145;
-        if (ph == 0 || ph == 1)      lv = 255;
-        else if (ph == 2)            lv = 195;
-        else if (ph == 4 || ph == 5) lv = 230;
-        else if (ph == 6)            lv = 175;
-        ws2812_matrix_draw_heart(lv, 0, (uint8_t)(lv / 14)); // глибокий червоно-малиновий відтінок
+        // Плавне "дихання" сердечка (косинусна хвиля ~3.2 с: м'яке наростання і спадання 30%..100%)
+        float w = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 64) / 64.0f);
+        uint8_t lv = (uint8_t)(75.0f + w * 180.0f); // 75..255
+        ws2812_matrix_draw_heart(lv, 0, (uint8_t)(lv / 16));
     }
-    ws2812_matrix_render();
+
+    for (int i = 0; i < WS2812_MAX_LEDS; i++) {
+        s_matrix_fb[i].r = scale_pct(s_matrix_fb[i].r, eff_br);
+        s_matrix_fb[i].g = scale_pct(s_matrix_fb[i].g, eff_br);
+        s_matrix_fb[i].b = scale_pct(s_matrix_fb[i].b, eff_br);
+    }
+    return WS2812_MAX_LEDS;
 }
 
 void ws2812_tick(bool braking, int turn_sig) {
     static uint32_t anim_step = 0;
     anim_step++;
-    ws2812_strip1_tick(anim_step);
-    ws2812_strip2_tick(anim_step, braking, turn_sig);
+
+    uint8_t n1 = ws2812_strip1_prepare(anim_step);
+    uint8_t n2 = ws2812_strip2_prepare(anim_step, braking, turn_sig);
+
+    // ── Глобальний лімітер потужності (бюджет 2А на обидві лінії -> стеля 1600 мА) ──
+    uint32_t sum_rgb = 0;
+    for (int i = 0; i < n1; i++) sum_rgb += s_strip1_fb[i].r + s_strip1_fb[i].g + s_strip1_fb[i].b;
+    for (int i = 0; i < n2; i++) sum_rgb += s_matrix_fb[i].r + s_matrix_fb[i].g + s_matrix_fb[i].b;
+
+    uint32_t est_ma = (uint32_t)(n1 + n2) + (sum_rgb * 20u) / 255u; // ~1 мА спокою/діод + 20 мА/канал@255
+    uint32_t lim_num = 256;
+    if (est_ma > WS2812_POWER_BUDGET_MA) {
+        lim_num = (WS2812_POWER_BUDGET_MA * 256u) / est_ma;
+        est_ma  = WS2812_POWER_BUDGET_MA;
+    }
+    s_last_est_ma = (uint16_t)est_ma;
+
+    // Вивід у WLED1
+    led_strip_handle_t st1 = strip_for_wled1();
+    if (st1) {
+        if (n1 == 0) {
+            if (s_strip1_prev_count > 0) {
+                led_strip_clear(st1);
+                s_strip1_prev_count = 0;
+            }
+        } else {
+            if (n1 < s_strip1_prev_count) {
+                for (int i = n1; i < s_strip1_prev_count; i++) led_strip_set_pixel(st1, i, 0, 0, 0);
+            }
+            s_strip1_prev_count = n1;
+            for (int i = 0; i < n1; i++) {
+                uint8_t r = (uint8_t)((s_strip1_fb[i].r * lim_num) >> 8);
+                uint8_t g = (uint8_t)((s_strip1_fb[i].g * lim_num) >> 8);
+                uint8_t b = (uint8_t)((s_strip1_fb[i].b * lim_num) >> 8);
+                led_strip_set_pixel(st1, i, r, g, b);
+            }
+            led_strip_refresh(st1);
+        }
+    }
+
+    // Вивід у WLED2
+    led_strip_handle_t st2 = strip_for_wled2();
+    if (st2) {
+        if (n2 == 0) {
+            if (s_strip2_prev_count > 0) {
+                led_strip_clear(st2);
+                s_strip2_prev_count = 0;
+            }
+        } else {
+            if (n2 < s_strip2_prev_count) {
+                for (int i = n2; i < s_strip2_prev_count; i++) led_strip_set_pixel(st2, i, 0, 0, 0);
+            }
+            s_strip2_prev_count = n2;
+            for (int i = 0; i < n2; i++) {
+                uint8_t r = (uint8_t)((s_matrix_fb[i].r * lim_num) >> 8);
+                uint8_t g = (uint8_t)((s_matrix_fb[i].g * lim_num) >> 8);
+                uint8_t b = (uint8_t)((s_matrix_fb[i].b * lim_num) >> 8);
+                led_strip_set_pixel(st2, i, r, g, b);
+            }
+            led_strip_refresh(st2);
+        }
+    }
 }
 
 void ws2812_matrix_tick(bool braking, int turn_sig) {
