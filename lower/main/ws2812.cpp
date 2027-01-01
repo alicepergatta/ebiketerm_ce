@@ -92,27 +92,11 @@ uint16_t ws2812_get_est_ma(void) {
 }
 
 esp_err_t ws2812_init(void) {
-    led_strip_config_t cfg1 = {};
-    cfg1.strip_gpio_num = (int)PIN_WLED1;
-    cfg1.max_leds = WS2812_STRIP1_MAX_LEDS;
-    cfg1.led_pixel_format = LED_PIXEL_FORMAT_GRB;
-    cfg1.led_model = LED_MODEL_WS2812;
-    cfg1.flags.invert_out = false;
-
-    led_strip_rmt_config_t rmt_cfg1 = {};
-    rmt_cfg1.clk_src = RMT_CLK_SRC_DEFAULT;
-    rmt_cfg1.resolution_hz = 10 * 1000 * 1000;
-    rmt_cfg1.mem_block_symbols = 0;
-    rmt_cfg1.flags.with_dma = false;
-
-    esp_err_t err1 = led_strip_new_rmt_device(&cfg1, &rmt_cfg1, &s_strip1);
-    if (err1 != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to init WLED1 (GPIO %d): %s", (int)PIN_WLED1, esp_err_to_name(err1));
-    } else {
-        ESP_LOGI(TAG, "WLED1 initialized on GPIO %d (max %d LEDs)", (int)PIN_WLED1, WS2812_STRIP1_MAX_LEDS);
-        led_strip_clear(s_strip1);
-    }
-
+    // ESP32-S3 має 4 RMT TX-блоки по 48 символів і 1 DMA TX-канал:
+    //   • WLED2 (GPIO12): DMA (1 блок + 256 симв. у RAM) — залізобетонний таймінг для довгих стрічок / матриці 8x8
+    //   • WLED1 (GPIO11): 2 блоки (96 символів) — удвічі менше переривань, запас під навантаження CAN/Wi-Fi
+    //   • BOARD_RGB (GPIO48): 1 блок (48 символів) — 1 діод
+    // Разом: 1 + 2 + 1 = 4 блоки (100% без конфліктів).
     led_strip_config_t cfg2 = {};
     cfg2.strip_gpio_num = (int)PIN_WLED2;
     cfg2.max_leds = WS2812_STRIP1_MAX_LEDS;
@@ -123,15 +107,43 @@ esp_err_t ws2812_init(void) {
     led_strip_rmt_config_t rmt_cfg2 = {};
     rmt_cfg2.clk_src = RMT_CLK_SRC_DEFAULT;
     rmt_cfg2.resolution_hz = 10 * 1000 * 1000;
-    rmt_cfg2.mem_block_symbols = 0;
-    rmt_cfg2.flags.with_dma = false;
+    rmt_cfg2.mem_block_symbols = 256;
+    rmt_cfg2.flags.with_dma = true;
 
     esp_err_t err2 = led_strip_new_rmt_device(&cfg2, &rmt_cfg2, &s_strip2);
     if (err2 != ESP_OK) {
+        ESP_LOGW(TAG, "WLED2 DMA init failed (%s), fallback to non-DMA", esp_err_to_name(err2));
+        rmt_cfg2.flags.with_dma = false;
+        rmt_cfg2.mem_block_symbols = 48;
+        err2 = led_strip_new_rmt_device(&cfg2, &rmt_cfg2, &s_strip2);
+    }
+    if (err2 != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init WLED2 (GPIO %d): %s", (int)PIN_WLED2, esp_err_to_name(err2));
     } else {
-        ESP_LOGI(TAG, "WLED2 initialized on GPIO %d (max %d LEDs)", (int)PIN_WLED2, WS2812_STRIP1_MAX_LEDS);
+        ESP_LOGI(TAG, "WLED2 initialized on GPIO %d (max %d LEDs, DMA=%d)",
+                 (int)PIN_WLED2, WS2812_STRIP1_MAX_LEDS, rmt_cfg2.flags.with_dma ? 1 : 0);
         led_strip_clear(s_strip2);
+    }
+
+    led_strip_config_t cfg1 = {};
+    cfg1.strip_gpio_num = (int)PIN_WLED1;
+    cfg1.max_leds = WS2812_STRIP1_MAX_LEDS;
+    cfg1.led_pixel_format = LED_PIXEL_FORMAT_GRB;
+    cfg1.led_model = LED_MODEL_WS2812;
+    cfg1.flags.invert_out = false;
+
+    led_strip_rmt_config_t rmt_cfg1 = {};
+    rmt_cfg1.clk_src = RMT_CLK_SRC_DEFAULT;
+    rmt_cfg1.resolution_hz = 10 * 1000 * 1000;
+    rmt_cfg1.mem_block_symbols = 96; // 2 RMT-блоки (удвічі більший буфер без DMA)
+    rmt_cfg1.flags.with_dma = false;
+
+    esp_err_t err1 = led_strip_new_rmt_device(&cfg1, &rmt_cfg1, &s_strip1);
+    if (err1 != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to init WLED1 (GPIO %d): %s", (int)PIN_WLED1, esp_err_to_name(err1));
+    } else {
+        ESP_LOGI(TAG, "WLED1 initialized on GPIO %d (max %d LEDs, 96-sym RMT)", (int)PIN_WLED1, WS2812_STRIP1_MAX_LEDS);
+        led_strip_clear(s_strip1);
     }
 
     // Onboard DevKit RGB LED (GPIO 48)
@@ -145,7 +157,7 @@ esp_err_t ws2812_init(void) {
     led_strip_rmt_config_t rmt_cfg_board = {};
     rmt_cfg_board.clk_src = RMT_CLK_SRC_DEFAULT;
     rmt_cfg_board.resolution_hz = 10 * 1000 * 1000;
-    rmt_cfg_board.mem_block_symbols = 0;
+    rmt_cfg_board.mem_block_symbols = 48;
     rmt_cfg_board.flags.with_dma = false;
 
     esp_err_t err_board = led_strip_new_rmt_device(&cfg_board, &rmt_cfg_board, &s_strip_board);
@@ -229,6 +241,8 @@ static uint8_t ws2812_strip1_prepare(uint32_t step) {
             s_strip1_fb[i] = { r, g, b };
         }
     } else if (mode == WLED1_GARLAND) {
+        // Плавна новорічна гірлянда: парні й непарні діоди "дихають" у протифазі (~2.0 с),
+        // а зміна кольору відбувається ЛИШЕ у нижній точці (коли діод максимально пригашений) — без ривків на піку!
         static const uint8_t pal[5][3] = {
             { 255,  30,   0 },  // червоний
             {  20, 255,  40 },  // ялинковий зелений
@@ -236,13 +250,17 @@ static uint8_t ws2812_strip1_prepare(uint32_t step) {
             {  20, 120, 255 },  // зимовий синій
             { 220,  20, 200 },  // святковий фіолетовий
         };
-        uint32_t phase = step / 14;
-        float w = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % 28) / 28.0f);
-        uint8_t pulse = (uint8_t)(40.0f + w * 60.0f);
+        const uint32_t T = 40; // 2.0 с повний цикл @ 20 Гц
+        uint32_t cyc_even = step / T;
+        uint32_t cyc_odd  = (step + T / 2) / T;
+        float w_even = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)(step % T) / (float)T);
+        float w_odd  = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * (float)((step + T / 2) % T) / (float)T);
+        uint8_t lv_even = (uint8_t)(12.0f + w_even * 88.0f); // 12%..100%
+        uint8_t lv_odd  = (uint8_t)(12.0f + w_odd  * 88.0f);
         for (int i = 0; i < cnt; i++) {
-            int ci = (int)((i + phase) % 5);
-            uint8_t lv = ((i + phase) % 2 == 0) ? pulse : (uint8_t)(140 - pulse);
-            if (lv > 100) lv = 100;
+            bool is_even = ((i & 1) == 0);
+            int ci = (int)((i + (is_even ? cyc_even : cyc_odd)) % 5);
+            uint8_t lv  = is_even ? lv_even : lv_odd;
             uint8_t eff = (uint8_t)(((uint16_t)bright * lv) / 100u);
             s_strip1_fb[i] = {
                 scale_pct(pal[ci][0], eff),
